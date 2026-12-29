@@ -148,10 +148,41 @@ function reportHint() {
 let editing = null, pending = null, saved = ''; // pending: gewählt, aber noch nicht im veröffentlichten Stand
 const banner = name => { document.documentElement.dataset.banner = name; };
 const goals = () => data.training?.prefs?.sports ?? (data.guest ? ownRhythm(data.activities, today()) : RHYTHM);
-function sportSelect(value, empty, change, label = name => name) {
-  const s = el('select', {}, el('option', { value: '', textContent: empty }), ...GROUPS.map(g => el('optgroup', { label: g.name }, ...g.sports.map(name => el('option', { value: name, textContent: label(name) })))));
-  s.setAttribute('aria-label', 'Sportart'); s.value = value || ''; s.onchange = () => change(s.value);
-  return s;
+// Auswahl mit Suche: `counts` stellt Sportarten mit Einheiten voran, `taken` lässt sich nicht erneut wählen.
+function pickSport({ value, counts = {}, taken = [], pick }) {
+  const box = el('dialog', { className: 'picker' }), list = el('div', { className: 'options' });
+  const search = el('input', { type: 'search', placeholder: 'Sportart suchen', autocomplete: 'off' });
+  search.setAttribute('aria-label', 'Sportart suchen');
+  const option = name => {
+    const used = taken.includes(name), b = el('button', { type: 'button', disabled: used, onclick: () => { box.close(); pick(name); } }, name, used ? el('small', { textContent: 'schon gewählt' }) : counts[name] ? el('small', { textContent: counts[name] }) : null);
+    b.setAttribute('aria-pressed', name === value); return b;
+  };
+  const group = (title, names) => names.length ? [el('h3', { textContent: title }), el('div', {}, ...names.map(option))] : [];
+  const plain = t => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+  const fill = () => {
+    const q = plain(search.value), found = GROUPS.map(g => [g.name, g.sports.filter(n => !q || plain(n).includes(q) || plain(g.name).includes(q))]);
+    const mine = q ? [] : Object.keys(counts).sort((x, y) => counts[y] - counts[x]);
+    const out = [...group('Von dir gemacht', mine), ...found.flatMap(([name, names]) => group(name, names.filter(n => !mine.includes(n))))];
+    list.replaceChildren(...(out.length ? out : [el('p', { textContent: 'Keine passende Sportart gefunden.' })]));
+  };
+  search.oninput = () => { fill(); list.scrollTop = 0; };
+  search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (search.value) list.querySelector('button:not(:disabled)')?.click(); } };
+  box.setAttribute('aria-label', 'Sportart wählen');
+  box.append(el('div', { className: 'head' }, el('h2', { textContent: 'Sportart wählen' }), el('button', { type: 'button', textContent: 'Schliessen', onclick: () => box.close() })), search, list);
+  box.onclick = e => { if (e.target === box) box.close(); }; // Klick neben das Fenster
+  box.onclose = () => box.remove();
+  fill(); document.body.append(box); box.showModal();
+}
+// Einheiten je Sportart samt übergeordneten, etwa Enduro auch bei Mountainbike und Rad allgemein.
+const countSports = list => { const n = {}; for (const a of list) for (const k of chain(kind(a))) if (k !== OTHER) n[k] = (n[k] || 0) + 1; return n; };
+const isNew = () => !!data.guest && !data.training?.prefs;
+function editButton() {
+  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'heute'; return; } editing = structuredClone(goals()); saved = ''; render(); } });
+}
+function savedNote() {
+  const status = el('span', { id: 'saved' }, el('span', { textContent: saved })); status.setAttribute('role', 'status');
+  if (pending && saved && !saved.startsWith('Gilt')) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
+  return status;
 }
 async function savePrefs(sports) {
   pending = { sports }; editing = null; only = null;
@@ -164,31 +195,31 @@ async function savePrefs(sports) {
   render();
 }
 function prefsForm(first) {
-  const rows = editing, option = (value, textContent) => el('option', { value, textContent });
+  const rows = editing, counts = countSports(data.activities), option = (value, textContent) => el('option', { value, textContent });
   const list = rows.map((r, i) => {
     const times = el('select', {}, option(0, 'ohne Ziel'), ...Array.from({ length: 10 }, (_, n) => option(n + 1, `${n + 1}×`))), per = el('select', {}, option(7, 'pro Woche'), option(14, 'in 2 Wochen'));
     times.setAttribute('aria-label', 'Wie oft'); per.setAttribute('aria-label', 'Zeitraum');
     times.value = r.times; per.value = r.days; per.disabled = !r.times;
     times.onchange = () => { r.times = +times.value; per.disabled = !r.times; }; per.onchange = () => { r.days = +per.value; };
-    const sport = sportSelect(r.sport, 'Sportart wählen', name => { r.sport = name; }); sport.required = true;
-    return el('div', { className: 'pref' }, sport, times, per, el('button', { type: 'button', textContent: 'Entfernen', onclick: () => { rows.splice(i, 1); render(); } }));
+    const sport = el('button', { type: 'button', className: 'choose', textContent: r.sport, onclick: () => pickSport({ value: r.sport, counts, taken: rows.filter(x => x !== r).map(x => x.sport), pick: name => { r.sport = name; render(); } }) });
+    const drop = el('button', { type: 'button', className: 'drop', textContent: '×', onclick: () => { rows.splice(i, 1); render(); } }); drop.setAttribute('aria-label', `${r.sport} entfernen`);
+    return el('div', { className: 'pref' }, sport, drop, times, per);
   });
   const error = el('p'); error.setAttribute('role', 'alert');
   const form = el('form', { className: 'prefs' }, ...list,
-    rows.length < MAX_SPORTS ? el('button', { type: 'button', className: 'add', textContent: 'Sportart hinzufügen', onclick: () => { rows.push({ sport: '', times: 1, days: 7 }); render(); } }) : null, error,
+    rows.length < MAX_SPORTS ? el('button', { type: 'button', className: 'add', textContent: 'Sportart hinzufügen', onclick: () => pickSport({ counts, taken: rows.map(x => x.sport), pick: name => { rows.push({ sport: name, times: 1, days: 7 }); render(); } }) }) : null, error,
     el('div', { className: 'weeknav' }, el('button', { className: 'send', textContent: 'Speichern' }), first ? null : el('button', { type: 'button', textContent: 'Abbrechen', onclick: () => { editing = null; render(); } })));
   form.onsubmit = e => {
     e.preventDefault();
     if (!rows.length) { error.textContent = 'Wähle mindestens eine Sportart.'; return; }
-    if (new Set(rows.map(r => r.sport)).size < rows.length) { error.textContent = 'Jede Sportart darf nur einmal vorkommen.'; return; }
     savePrefs(rows.map(({ sport, times, days }) => ({ sport, times, days })));
   };
   return el('section', { className: 'wide' }, el('h2', { textContent: first ? 'Welche Sportarten machst du?' : 'Deine Sportarten und Ziele' }),
-    el('p', { textContent: `Wähle bis zu ${MAX_SPORTS} Sportarten und wie oft du sie machen möchtest. Alles Übrige erscheint unter „Anderes“.${first && rows[0]?.sport ? ' Der Vorschlag stammt aus deinen letzten 8 Wochen.' : ''}` }), form);
+    el('p', { textContent: `Wähle bis zu ${MAX_SPORTS} Sportarten und wie oft du sie machen möchtest. Alles Übrige erscheint unter „Anderes“.${first && rows.length ? ' Der Vorschlag stammt aus deinen letzten 8 Wochen.' : ''}` }), form);
 }
 function rhythmBox() {
-  const first = !!data.guest && !data.training?.prefs;
-  if (first && !editing) { editing = ownRhythm(data.activities, today()); if (!editing.length) editing = [{ sport: '', times: 1, days: 7 }]; }
+  const first = isNew();
+  if (first) editing ??= ownRhythm(data.activities, today());
   if (editing) return prefsForm(first);
   const list = rhythm(data.activities, today(), goals().filter(g => g.times)), due = list.filter(r => r.open);
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
@@ -199,11 +230,9 @@ function rhythmBox() {
       el('small', { textContent: `Schnitt über 8 Wochen: ${nf(r.average, 1)}` }));
   });
   const free = goals().filter(g => !g.times).map(g => g.sport);
-  const status = el('span', { id: 'saved' }, el('span', { textContent: saved })); status.setAttribute('role', 'status');
-  if (pending && saved && !saved.startsWith('Gilt')) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
   return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : list.length ? 'Dein Rhythmus ist erfüllt' : 'Deine Sportarten' }),
     el('p', { textContent: `Wochenziele zählen je Kalenderwoche, Zweiwochenziele über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.${free.length ? ` Ohne Ziel: ${free.join(', ')}.` : ''}` }), el('ul', { className: 'rhythm' }, ...rows),
-    el('div', { className: 'weeknav' }, el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { editing = structuredClone(goals()); saved = ''; render(); } }), status));
+    el('div', { className: 'weeknav' }, editButton(), savedNote()));
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
@@ -245,21 +274,27 @@ const views = {
     return out;
   },
   aktivitaeten() {
-    const mine = goals().map(g => g.sport), riding = mine.some(n => chain(n).includes(BIKE));
-    // Wer Rad fährt, bekommt immer die Gesamtansicht und die drei wichtigsten Radarten.
-    const filters = [null, ...new Set([...(riding ? [BIKE, ...BIKES.slice(0, 3)] : []), ...mine]), OTHER];
+    const mine = goals().map(g => g.sport), filters = [null, ...mine, OTHER];
     const pick = k => { only = k; shown = 30; render(); };
     const inRange = data.activities.filter(a => a.start.slice(0, 10) >= from());
     const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || (only === OTHER ? bucket(a, mine) === OTHER : matches(a, only)))).sort((a, b) => a.start < b.start ? 1 : -1);
-    const chips = el('div', { className: 'chips' }, ...filters.map(k => { const b = el('button', { textContent: k ?? 'Alle' }); b.setAttribute('aria-pressed', only === k); b.onclick = () => pick(k); return b; }),
-      sportSelect(filters.includes(only) ? '' : only, 'Weitere Sportart …', name => pick(name || null), name => { const n = inRange.filter(a => matches(a, name)).length; return n ? `${name} (${n})` : name; }));
+    const chip = (k, text = k ?? 'Alle') => { const b = el('button', { textContent: text, onclick: () => pick(only === k ? null : k) }); b.setAttribute('aria-pressed', only === k); return b; };
+    // Eine nur nachgeschlagene Sportart bekommt einen eigenen Knopf, der sie wieder entfernt.
+    const extra = only && !filters.includes(only) && !(mine.includes(BIKE) && BIKES.includes(only)) ? el('button', { textContent: `${only} ×`, onclick: () => pick(null) }) : null;
+    extra?.setAttribute('aria-pressed', true); extra?.setAttribute('aria-label', `Filter ${only} entfernen`);
+    const chips = el('div', { className: 'filters' }, el('div', { className: 'chips' }, ...filters.map(k => chip(k)), extra,
+      el('button', { className: 'choose', textContent: 'Weitere Sportart', onclick: () => pickSport({ value: only, counts: countSports(inRange), pick }) })));
+    // „Rad allgemein“ lässt sich nach Radart aufteilen.
+    if (mine.includes(BIKE) && only && chain(only).includes(BIKE)) chips.append(el('div', { className: 'chips sub' }, el('span', { textContent: 'Radart' }), ...BIKES.slice(0, 3).filter(k => !mine.includes(k)).map(k => { const b = chip(k); b.onclick = () => pick(only === k ? BIKE : k); return b; })));
+    const edit = editing && !isNew() ? prefsForm(false) : null;
+    if (!edit) chips.append(el('div', { className: 'weeknav' }, editButton(), savedNote()));
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
     const pace = a => !a.dist || !a.dur ? '' : top(a) !== BIKE && top(a) !== 'Joggen' ? '' : top(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
     const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', kind(a), hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
     const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum. Neueste zuerst${list.length > shown ? `, angezeigt sind ${shown} bis zurück zum ${short(list[shown - 1].start)}` : '.'}` }),
       el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Sportart', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
     if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
-    return [box];
+    return edit ? [edit, box] : [box];
   },
   plan: () => planView({ data, el, render, send }),
 };
