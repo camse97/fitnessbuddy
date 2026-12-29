@@ -59,7 +59,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
       g.append(svg('text', { x: L - 6, y: py(t) + 4, 'text-anchor': 'end' }, nf(t, tickDigits)));
     }
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 90)));
-    for (let i = Math.floor(every / 2); i < n; i += every) { const edge = px(i) > W - 40; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
+    for (let i = n - 1; i >= 0 && px(i) > L + 14; i -= every) { const edge = px(i) > W - 40; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
     if (bars) {
       const w = Math.min(24, Math.max(2, slot - 2));
       x.forEach((_, i) => {
@@ -154,7 +154,7 @@ const views = {
     out.push(chart({ title: 'Höhenmeter pro Fahrstunde', note: 'Je Ausfahrt ab 30 Minuten. Der Wert hängt stark von der Strecke ab, vergleiche also ähnliche Touren.', x: rides.map(a => a.start.slice(0, 10)), zero: true, unit: ' m/h',
       series: ['Mountainbike', 'Gravel'].map((name, i) => ({ name, color: COLORS[i], dots: true, vals: rides.map(a => bike(a) === name ? a.elev / (a.dur / 3600) : null) })).filter(s => s.vals.some(v => v != null)) }));
     const v = data.vo2.filter(r => r.v != null && r.d >= from());
-    out.push(chart({ wide: true, title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.', x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
+    out.push(chart({ wide: true, title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.' + (v.length ? ` Letzte Messung am ${short(v.at(-1).d)}. Garmin aktualisiert den Wert nur nach passenden Einheiten.` : ''), x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
     return out;
   },
   erholung() {
@@ -174,9 +174,9 @@ const views = {
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
     const pace = a => !a.dist || !a.dur ? '' : sport(a) !== 'Rad' && sport(a) !== 'Joggen' ? '' : sport(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
     const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
-    const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum.` }),
+    const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum. Neueste zuerst${list.length > shown ? `, angezeigt sind ${shown} bis zurück zum ${short(list[shown - 1].start)}` : '.'}` }),
       el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
-    if (list.length > shown) { const b = el('button', { textContent: 'Mehr anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
+    if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
     return [box];
   },
   plan() {
