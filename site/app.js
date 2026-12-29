@@ -1,5 +1,6 @@
 import { demoData } from './demo.js';
 import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
+import { isTest, testLogin, testActive, testReset, testData, testSend } from './testkonto.js';
 import { planView } from './plan.js';
 import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
 
@@ -322,13 +323,13 @@ function start(d) {
   banner(!data.guest && !data.demo ? 'mine' : 'beach'); fit = fitness(data.activities, today());
   const a = advice(data, fit, today());
   $('title').textContent = a.title;
-  $('state').textContent = data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : Date.now() - Date.parse(data.generated) > 864e5 ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : a.signals.length ? `${data.name ? `Hallo ${data.name}. ` : ''}Einschätzung aus deinen letzten Garmin-Werten.` : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
+  $('state').textContent = data.test ? 'Testkonto mit erfundenen Garmin-Werten. Eingaben bleiben nur in diesem Browser.' : data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : Date.now() - Date.parse(data.generated) > 864e5 ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : a.signals.length ? `${data.name ? `Hallo ${data.name}. ` : ''}Einschätzung aus deinen letzten Garmin-Werten.` : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
   $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
   const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
   const seen = [['Einheit', data.activities], ['Schlaf', data.sleep.filter(r => r.total)], ['Tageswerte', data.days.filter(r => r.rhr)]].map(([n, r]) => `${n} ${r.length ? short(last(r)) : 'keine'}`).join(', ');
   $('stamp').textContent = `Stand ${new Date(data.generated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} (neueste Garmin-Daten: ${seen}). ` + (data.missing.length ? `Nicht abrufbar: ${data.missing.map(m => names[m]).join(', ')}. ` : '') + 'Zur Orientierung, kein medizinischer Rat.';
-  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = !!data.demo; $('sync').hidden = !!data.demo;
+  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = !!data.demo; $('sync').hidden = !!data.demo; $('reset').hidden = !data.test;
   render();
 }
 
@@ -361,7 +362,9 @@ function lock(box) {
   $('title').textContent = 'Fitnessbudy'; $('state').textContent = 'Gib dein Passwort ein, um dein eigenes Dashboard zu öffnen.';
   $('lock').hidden = false; $('pw').focus();
   $('lock').onsubmit = async e => {
-    e.preventDefault(); $('lockmsg').textContent = 'Wird geöffnet …';
+    e.preventDefault();
+    if (isTest($('pw').value)) { testLogin($('keep').checked); $('pw').value = ''; $('lockmsg').textContent = ''; return start(testData()); }
+    $('lockmsg').textContent = 'Wird geöffnet …';
     const key = await derive($('pw').value, box), plain = await unlock(key, box);
     if (!plain) { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
     $('pw').value = ''; $('lockmsg').textContent = '';
@@ -401,6 +404,7 @@ async function run(say, inputs, arrived, minutes) {
 }
 async function refresh() {
   const say = (...parts) => $('syncmsg').replaceChildren(...parts);
+  if (data.test) { $('refresh').disabled = true; say('Garmin wird abgefragt …'); await pause(1500); start(testData()); say('Aktualisiert, im Testkonto ohne echte Abfrage.'); $('refresh').disabled = false; return; }
   if (!data.refresh) return say('Der Knopf ist noch nicht eingerichtet. Bis dahin geht es über ', link('https://github.com/camse97/fitnessbuddy/actions/workflows/dashboard.yml', '„Run workflow“ bei GitHub'), '.');
   $('refresh').disabled = true;
   say('Garmin wird abgefragt, das dauert etwa eine Minute …');
@@ -411,6 +415,11 @@ async function refresh() {
 // Schickt Angaben oder Bericht an den Ablauf, verschlüsselt mit dem eigenen Schlüssel.
 async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …') {
   if (data.demo) return say('Das sind Beispieldaten. Melde dich an, um einen Plan zu erstellen.');
+  if (data.test) {
+    say(text); await pause(1500); testSend(payload);
+    if (payload.prefs && payload.prefs === pending) pending = null;
+    start(testData()); return true;
+  }
   if (!data.refresh) return say('Zum Speichern fehlt noch der Zugang für den Knopf „Jetzt aktualisieren“.');
   const what = Object.keys(payload)[0], at = Math.max(Date.now(), (data.training?.seen?.[what] || 0) + 1), iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, unlocked.key, new TextEncoder().encode(JSON.stringify({ at, ...payload }))));
@@ -435,6 +444,7 @@ async function newest() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) newest(); });
 
 async function boot() {
+  if (testActive()) return start(testData());
   if (document.documentElement.dataset.demo != null) return start(demoData());
   let res;
   try { res = await fetch('data.enc.json', { cache: 'no-cache' }); }
@@ -451,7 +461,8 @@ async function boot() {
 document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; try { localStorage.fitnessbudyDays = days; } catch { /* privat */ } render(); });
 try { if ([42, 91, 182, 365].includes(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays; } catch { /* privat */ }
 $('refresh').onclick = refresh;
-$('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
+$('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
+$('logout').onclick = async () => { testLogin(false); await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', render);
 render();
 newest();

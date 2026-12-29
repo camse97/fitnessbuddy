@@ -26,6 +26,13 @@ erstellen und das Secret ersetzen. GitHub pausiert Zeitpläne in öffentlichen
 Repositorys nach 60 Tagen ohne Aktivität; unter „Actions“ lassen sie sich wieder
 einschalten.
 
+## Testkonto
+
+Mit dem Passwort `Testing 123` öffnet sich ein Konto mit erfundenen Garmin-Werten,
+das sich wie das einer neuen Person verhält (`site/testkonto.js`). Eingaben bleiben
+im Browser. Das Konto enthält weder echte Daten noch den GitHub-Schlüssel und ruft
+Claude nicht auf: Der Trainingsplan ist dort ein Beispiel nach festen Regeln.
+
 ## Weitere Personen
 
 Bis zu fünf weitere Personen bekommen unter derselben Adresse ihr eigenes

@@ -173,6 +173,6 @@ export function planView({ data, el, render, send }) {
     schedule(plan), block('Dein aktueller Stand', plan.assessment), block('Was sich geändert hat', plan.changes),
     el('section', {}, el('h2', { textContent: 'Phasen' }), el('ol', { className: 'phases' }, ...plan.phases.map(p => el('li', { className: p.start <= today() && p.end >= today() ? 'now' : '' }, el('strong', { textContent: p.name }), el('span', { textContent: `${short(p.start)} bis ${short(p.end)}` }), el('p', { textContent: p.focus }))))),
     el('section', {}, el('h2', { textContent: 'Empfehlungen' }), el('ul', { className: 'phases' }, ...plan.tips.map(x => el('li', {}, el('strong', { textContent: x.topic }), el('p', { textContent: x.text }))))),
-    el('section', { className: 'wide' }, el('p', { textContent: 'Der Plan stammt von einer KI und ersetzt keinen ärztlichen Rat. Bei Schmerzen oder Krankheit pausiere und lass es abklären.' })));
+    el('section', { className: 'wide' }, el('p', { textContent: (data.test ? 'Beispielplan im Testkonto, nicht von Claude. Er' : 'Der Plan stammt von einer KI und') + ' ersetzt keinen ärztlichen Rat. Bei Schmerzen oder Krankheit pausiere und lass es abklären.' })));
   return out.filter(Boolean);
 }
