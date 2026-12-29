@@ -1,5 +1,6 @@
 // Ansicht „Plan“: Fragebogen, Wochenbericht und Trainingsplan. Alles Fremde landet nur als Text im DOM.
 import { iso, day, addDays, monday, range, reportWeek } from './stats.js';
+import { dictation } from './speech.js';
 
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const TIMES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
@@ -29,26 +30,26 @@ export function planView({ data, el, render, send }) {
   }
   function dictate(input) {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const say = el('span', { textContent: Speech ? '' : 'Zum Diktieren das Mikrofon auf der Tastatur nutzen.' });
+    const say = el('span', { textContent: Speech ? '' : 'Dieser Browser kann nicht mitschreiben. Klicke ins Textfeld und drücke Windows-Taste + H, am Handy das Mikrofon auf der Tastatur.' });
     say.setAttribute('role', 'status');
     if (!Speech) return el('div', { className: 'speak' }, say);
     const button = el('button', { type: 'button', textContent: 'Sprechen' });
-    let rec = null;
-    button.onclick = () => {
-      if (rec) return rec.stop();
-      rec = new Speech(); rec.lang = 'de-CH'; rec.continuous = true; rec.interimResults = false;
-      rec.onresult = e => {
-        for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) input.value = `${input.value.trimEnd()} ${e.results[i][0].transcript.trim()}`.trim();
-        input.dispatchEvent(new Event('input'));
-      };
-      rec.onerror = e => {
-        if (e.error === 'no-speech' || e.error === 'aborted') return;
-        say.textContent = e.error === 'not-allowed' ? 'Das Mikrofon ist für diese Seite nicht freigegeben.' : 'Spracherkennung geht hier gerade nicht. Nutze das Mikrofon auf der Tastatur, unter Windows die Windows-Taste + H.';
-      };
-      rec.onend = () => { rec = null; button.textContent = 'Sprechen'; button.setAttribute('aria-pressed', false); if (say.textContent === 'Ich höre zu …') say.textContent = ''; };
-      say.textContent = 'Ich höre zu …'; button.textContent = 'Stopp'; button.setAttribute('aria-pressed', true);
-      try { rec.start(); } catch { rec.onend(); }
-    };
+    let base = '', heard = '', skip = 0, last = '';
+    const talk = dictation(Speech, {
+      begin: () => { base = input.value.trimEnd(); heard = last = ''; skip = 0; },
+      text: full => {
+        // Von Hand Geändertes bleibt stehen: nur der zuletzt diktierte Schluss wird ersetzt.
+        const now = input.value;
+        if (!now.endsWith(heard)) { base = now.trimEnd(); skip = last.length; }
+        else base = now.slice(0, now.length - heard.length).trimEnd();
+        last = full; const text = heard = full.slice(skip).trim(); input.value = `${base} ${text}`.trim().slice(0, 4000);
+        input.dispatchEvent(new Event('input')); input.scrollTop = input.scrollHeight;
+      },
+      say: message => { say.textContent = message; },
+      on: running => { button.textContent = running ? 'Stopp' : 'Sprechen'; button.setAttribute('aria-pressed', running); },
+      alive: () => input.isConnected,
+    });
+    button.onclick = () => talk.running ? talk.stop() : talk.start();
     return el('div', { className: 'speak' }, button, say);
   }
   function choice(store, key, label, options) {

@@ -76,6 +76,6 @@ Das Strandbild ist von Nattu Adnan ([Unsplash](https://unsplash.com/photos/Ai2TR
 
     python -m http.server -d site 8000
     python -m unittest discover -s tests
-    node --test tests/stats.test.mjs
+    node --test tests/*.test.mjs
 
 Ohne `site/data.enc.json` zeigt die Seite erfundene Beispieldaten.

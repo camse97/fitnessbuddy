@@ -36,7 +36,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
-      - run: node --test tests/stats.test.mjs
+      - run: node --test tests/*.test.mjs
       - id: sync
         run: python scripts/sync.py
         env:
