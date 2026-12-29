@@ -124,7 +124,7 @@ class SyncTest(unittest.TestCase):
         one, two = self.read(boxes[1], "a" * 16), self.read(boxes[2], "b" * 16)
         self.assertEqual((one["owner"], one["refresh"]["token"]), ("k1", "geheim"))
         self.assertEqual((two["owner"], two["name"], two["guest"]), ("k2", "Anna", True))
-        self.assertNotIn("refresh", two)
+        self.assertEqual(two["refresh"]["token"], "geheim")
         self.assertNotIn("plan", two)
         with self.assertRaises(InvalidTag):
             self.read(boxes[2], "a" * 16)

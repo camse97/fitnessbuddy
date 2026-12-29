@@ -228,11 +228,11 @@ def build(env, fetch=fetch_garmin, previous=previous_boxes):
             problems[slot] = f"Garmin-Abruf fehlgeschlagen ({status or type(exc).__name__}).{hint}"
             continue
         data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        # Darf nur Abläufe dieses Repositorys steuern und wird erst mit einem Passwort lesbar.
+        if token := env.get("DASHBOARD_REFRESH_TOKEN", "").strip():
+            data["refresh"] = {"repo": env.get("GITHUB_REPOSITORY"), "token": token}
         if slot == 1:
-            # Der Zugang für den Knopf und der Plan gehören nur Platz 1.
-            if token := env.get("DASHBOARD_REFRESH_TOKEN", "").strip():
-                data["refresh"] = {"repo": env.get("GITHUB_REPOSITORY"), "token": token}
-            if PLAN.exists():
+            if PLAN.exists():  # Der Plan gehört nur Platz 1.
                 data["plan"] = json.loads(PLAN.read_text())
         else:
             data["guest"] = True
