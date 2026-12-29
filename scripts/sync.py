@@ -310,6 +310,18 @@ def build(env, fetch=fetch_garmin, previous=previous_boxes, ask=plan.ask_claude)
     return boxes, problems
 
 
+def test_box(env):
+    """Marke fürs Testkonto. Sie enthält nichts Geheimes, weil das Testpasswort kurz sein darf."""
+    password = env.get("TEST_PASSWORD", "").strip()
+    if not password:
+        return []
+    if password in [p["password"] for p in read_people(env)[0].values()]:
+        print("::warning::Testkonto: Dieses Passwort nutzt schon jemand anderes.")
+        return []
+    print("Testkonto: aktuell")
+    return [{"slot": "test"} | seal({"test": True}, derive(password))]
+
+
 def main():
     boxes, problems = build(os.environ)
     for slot in sorted(boxes.keys() | problems.keys()):
@@ -320,6 +332,7 @@ def main():
     if 1 not in boxes:
         sys.exit("Für Person 1 gibt es keine Daten. Die bisherige Seite bleibt online.")
     others = [{"slot": slot, "iv": box["iv"], "data": box["data"]} for slot, box in sorted(boxes.items()) if slot != 1]
+    others += test_box(os.environ)
     OUT.write_text(json.dumps(boxes[1] | {"others": others}))
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a") as file:

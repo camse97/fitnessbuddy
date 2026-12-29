@@ -1,6 +1,6 @@
 import { demoData } from './demo.js';
 import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
-import { isTest, testLogin, testActive, testReset, testData, testSend } from './testkonto.js';
+import { testReset, testData, testSend } from './testkonto.js';
 import { planView } from './plan.js';
 import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
 
@@ -343,7 +343,7 @@ const open = async (key, box) => JSON.parse(new TextDecoder().decode(await crypt
 // Die Datei enthält einen Block je Person. Ein Passwort öffnet nur den eigenen.
 async function unlock(key, file) {
   for (const box of [file, ...(file.others || [])]) {
-    try { const plain = await open(key, box); unlocked = { key, file: file.iv }; return plain; } catch { /* Block einer anderen Person */ }
+    try { const plain = await open(key, box); unlocked = { key, file: file.iv }; return plain.test ? testData() : plain; } catch { /* Block einer anderen Person */ }
   }
   return null;
 }
@@ -363,7 +363,6 @@ function lock(box) {
   $('lock').hidden = false; $('pw').focus();
   $('lock').onsubmit = async e => {
     e.preventDefault();
-    if (isTest($('pw').value)) { testLogin($('keep').checked); $('pw').value = ''; $('lockmsg').textContent = ''; return start(testData()); }
     $('lockmsg').textContent = 'Wird geöffnet …';
     const key = await derive($('pw').value, box), plain = await unlock(key, box);
     if (!plain) { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
@@ -444,7 +443,6 @@ async function newest() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) newest(); });
 
 async function boot() {
-  if (testActive()) return start(testData());
   if (document.documentElement.dataset.demo != null) return start(demoData());
   let res;
   try { res = await fetch('data.enc.json', { cache: 'no-cache' }); }
@@ -462,7 +460,7 @@ document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { day
 try { if ([42, 91, 182, 365].includes(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays; } catch { /* privat */ }
 $('refresh').onclick = refresh;
 $('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
-$('logout').onclick = async () => { testLogin(false); await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
+$('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', render);
 render();
 newest();

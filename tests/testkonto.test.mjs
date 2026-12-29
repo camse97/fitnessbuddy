@@ -1,12 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTest, makePlan, testData, testSend } from '../site/testkonto.js';
+import { makePlan, testData, testSend } from '../site/testkonto.js';
 import { reportWeek } from '../site/stats.js';
 
 const now = new Date(2026, 11, 29, 21), profile = { sport: 'Rad', goal: 'Rennen', start: '2026-12-29', end: '2027-06-01', minutes: [60, 0, 90, 0, 45, 240, 0] };
-test('nur das Testpasswort öffnet das Testkonto', () => {
-  assert.ok(isTest('Testing 123')); assert.ok(isTest('testing123')); assert.ok(!isTest('Testing 1234')); assert.ok(!isTest(''));
-});
 test('Plan hält verfügbare Zeit und Zeitraum ein', () => {
   const s = { profile, profileAt: 1 }; makePlan(s, now);
   const all = s.plan.weeks.flatMap(w => w.sessions);

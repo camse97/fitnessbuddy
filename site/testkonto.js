@@ -1,15 +1,12 @@
 // Testkonto: sieht aus wie eine neue Person mit erfundenen Garmin-Werten. Alles bleibt in diesem Browser,
-// deshalb darf das Passwort hier stehen: Es öffnet weder echte Daten noch einen Zugang zu GitHub oder Claude.
+// ohne Zugang zu GitHub oder Claude. Das Passwort liegt im Secret TEST_PASSWORD und öffnet nur eine leere Marke.
 import { demoData } from './demo.js';
 import { iso, addDays, monday } from './stats.js';
 
-const LOGIN = 'fitnessbudyTest', STATE = 'fitnessbudyTestStand';
+const STATE = 'fitnessbudyTestStand';
 const box = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* privat */ } }, drop: k => { try { localStorage.removeItem(k); } catch { /* privat */ } } };
 let memory = null; // falls der Browser nichts speichern darf
 
-export const isTest = password => password.replace(/\s/g, '').toLowerCase() === 'testing123';
-export const testLogin = keep => keep ? box.set(LOGIN, '1') : box.drop(LOGIN);
-export const testActive = () => box.get(LOGIN) === '1';
 export const testReset = () => { memory = null; box.drop(STATE); };
 
 const load = () => { try { return JSON.parse(box.get(STATE)) || memory || {}; } catch { return memory || {}; } };

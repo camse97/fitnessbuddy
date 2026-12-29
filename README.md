@@ -28,7 +28,7 @@ einschalten.
 
 ## Testkonto
 
-Mit dem Passwort `Testing 123` öffnet sich ein Konto mit erfundenen Garmin-Werten,
+Mit dem Passwort aus dem Secret `TEST_PASSWORD` öffnet sich ein Konto mit erfundenen Garmin-Werten,
 das sich wie das einer neuen Person verhält (`site/testkonto.js`). Eingaben bleiben
 im Browser. Das Konto enthält weder echte Daten noch den GitHub-Schlüssel und ruft
 Claude nicht auf: Der Trainingsplan ist dort ein Beispiel nach festen Regeln.

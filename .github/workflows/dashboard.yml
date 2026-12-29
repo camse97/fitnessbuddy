@@ -46,6 +46,7 @@ jobs:
           DASHBOARD_REFRESH_TOKEN: ${{ secrets.DASHBOARD_REFRESH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           UPDATE: ${{ inputs.update }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
           PERSON_2_NAME: ${{ secrets.PERSON_2_NAME }}
           PERSON_2_GARMIN_KEY: ${{ secrets.PERSON_2_GARMIN_KEY }}
           PERSON_2_PASSWORD: ${{ secrets.PERSON_2_PASSWORD }}
