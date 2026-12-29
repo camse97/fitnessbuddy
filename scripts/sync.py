@@ -160,11 +160,10 @@ def main():
     if not api_key and not password:
         print("Noch keine Secrets hinterlegt: Die Seite zeigt Beispieldaten.")
         return
-    if not api_key or len(password) < MIN_PASSWORD:
-        sys.exit(
-            "GARMIN_PERSONAL_API_KEY fehlt oder DASHBOARD_PASSWORD hat weniger als "
-            f"{MIN_PASSWORD} Zeichen."
-        )
+    if not api_key:
+        sys.exit("Das Secret GARMIN_PERSONAL_API_KEY fehlt, ist leer oder heisst anders.")
+    if len(password) < MIN_PASSWORD:
+        sys.exit(f"Das Secret DASHBOARD_PASSWORD fehlt oder hat weniger als {MIN_PASSWORD} Zeichen.")
 
     from garmin_personal_api import GarminPersonalApiClient, PersonalApiAuthenticator
 
