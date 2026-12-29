@@ -1,0 +1,4 @@
+site/data.enc.json
+__pycache__/
+.venv/
+node_modules/

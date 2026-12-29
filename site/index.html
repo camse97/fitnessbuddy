@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Fitnessbudy</title>
+<meta name="claude:search" content="Persönliches Trainings-Dashboard mit Tagesempfehlung, Fitness- und Formkurve, Wochenumfang, Intensität, Schlaf, HRV und Aktivitätenliste. Rote Laufbahn als Kopfbereich, vier Ansichten, für Handy und Laptop.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#a8321c">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+</head>
+<body>
+<header>
+  <svg class="lanes" viewBox="0 0 1200 420" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+    <g fill="none" stroke="#fff" stroke-width="3" id="lanes"></g>
+  </svg>
+  <nav aria-label="Ansichten">
+    <a href="#heute">Heute</a><a href="#erholung">Erholung</a><a href="#aktivitaeten">Aktivitäten</a><a href="#plan">Plan</a>
+  </nav>
+  <div class="lead">
+    <h1 id="title">Fitnessbudy</h1>
+    <p id="state">Daten werden geladen …</p>
+    <dl id="signals"></dl>
+  </div>
+</header>
+<form id="lock" hidden>
+  <label for="pw">Passwort</label>
+  <input id="pw" type="password" autocomplete="current-password" required>
+  <label class="check"><input id="keep" type="checkbox" checked> Auf diesem Gerät angemeldet bleiben</label>
+  <button>Dashboard öffnen</button>
+  <p id="lockmsg" role="alert"></p>
+</form>
+<main id="main" hidden>
+  <div id="ranges" role="group" aria-label="Zeitraum">
+    <button data-days="42">6 Wochen</button><button data-days="91">3 Monate</button><button data-days="182">6 Monate</button><button data-days="365">1 Jahr</button>
+  </div>
+  <div id="view"></div>
+</main>
+<footer id="foot" hidden><span id="stamp"></span> <button id="logout" hidden>Abmelden</button></footer>
+<div id="tip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

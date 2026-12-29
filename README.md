@@ -1,0 +1,44 @@
+# Fitnessbudy
+
+Persönliches Garmin-Dashboard als statische Webseite auf GitHub Pages.
+
+GitHub Actions holt fünfmal am Tag die eigenen Daten über die offizielle
+[Garmin Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api),
+verschlüsselt sie und veröffentlicht die Seite. Entschlüsselt wird erst im
+Browser mit dem Dashboard-Passwort. Im Repository liegen keine Gesundheitsdaten,
+und Startkoordinaten der Aktivitäten werden nicht übernommen.
+
+## Einrichten
+
+1. **Settings > Pages > Source**: „GitHub Actions“ wählen.
+2. In [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) einen Personal API Key erstellen.
+3. **Settings > Secrets and variables > Actions**: zwei Secrets anlegen.
+   - `GARMIN_PERSONAL_API_KEY`: der Schlüssel von Garmin
+   - `DASHBOARD_PASSWORD`: eigenes Passwort, mindestens 16 Zeichen. Die
+     verschlüsselte Datei ist öffentlich abrufbar, ein langes zufälliges
+     Passwort ist deshalb der eigentliche Schutz.
+4. **Actions > Dashboard aktualisieren > Run workflow** starten.
+
+Der Garmin-Schlüssel läuft nach spätestens einem Jahr ab. Dann einen neuen
+erstellen und das Secret ersetzen. GitHub pausiert Zeitpläne in öffentlichen
+Repositorys nach 60 Tagen ohne Aktivität; unter „Actions“ lassen sie sich wieder
+einschalten.
+
+## Kennzahlen
+
+- **Fitness, Ermüdung, Form**: exponentiell gewichtetes Mittel der
+  Trainingsbelastung über 42 und 7 Tage sowie deren Differenz. Fehlt Garmins
+  Belastungswert, wird er aus der Zeit in Pulszonen geschätzt.
+- **Tagesempfehlung**: prüft HRV gegen den Normalbereich, Ruhepuls gegen das
+  4-Wochen-Mittel (ab +4), Schlaf (unter 6 Stunden oder Wert unter 60) und
+  Belastung (ab 135 % des gewohnten Niveaus). Ein auffälliges Signal bedeutet
+  locker, zwei oder mehr bedeuten Erholung. Das sind Faustregeln, kein
+  medizinischer Rat.
+
+## Entwickeln
+
+    python -m http.server -d site 8000
+    python -m unittest discover -s tests
+    node --test tests/stats.test.mjs
+
+Ohne `site/data.enc.json` zeigt die Seite erfundene Beispieldaten.

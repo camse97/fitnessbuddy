@@ -1,0 +1,253 @@
+import { demoData } from './demo.js';
+import { iso, day, addDays, monday, mean, sport, loadOf, fitness, weeks, advice, range } from './stats.js';
+
+const $ = id => document.getElementById(id);
+const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
+const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
+const long = d => day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
+const hm = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+const today = () => iso(new Date());
+let data, fit, days = 91, weekStart, shown = 30;
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function svg(tag, attrs = {}, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// ---------- Diagramm: Linien oder gestapelte Balken über einer gemeinsamen x-Achse ----------
+const sizes = new ResizeObserver(list => list.forEach(x => x.target.draw?.()));
+function nice(lo, hi) {
+  const raw = (hi - lo || 1) / 4, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find(k => k * p >= raw) * p;
+  const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
+  return t;
+}
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide }) {
+  const box = el('section', { className: wide ? 'wide' : '' }, el('h2', { textContent: title }), el('p', { textContent: note }));
+  const all = series.flatMap(s => s.vals).filter(v => v != null);
+  if (!all.length) { box.append(el('p', { textContent: 'Für diesen Zeitraum liefert Garmin hier keine Werte.' })); return box; }
+  if (series.length > 1 || band) {
+    const lg = el('div', { className: 'legend' });
+    for (const s of series) { const i = el('i', { className: bars ? 'box' : '' }); i.style.background = s.color; lg.append(el('span', {}, i, s.name)); }
+    if (band) { const i = el('i', { className: 'box' }); i.style.background = 'var(--grid)'; lg.append(el('span', {}, i, band.name)); }
+    box.append(lg);
+  }
+  const g = svg('svg', { class: 'chart', tabindex: 0, role: 'img', 'aria-label': `${title}. Werte stehen in der Tabelle darunter.` });
+  const sum = i => series.reduce((t, s) => t + (s.vals[i] || 0), 0);
+  const tops = bars ? x.map((_, i) => sum(i)) : [...all, ...(band ? [...band.lo, ...band.hi].filter(v => v != null) : [])];
+  const ticks = nice(bars || zero ? Math.min(0, ...tops) : Math.min(...tops), Math.max(...tops));
+  const step = +(ticks[1] - ticks[0]).toFixed(6), tickDigits = (String(step).split('.')[1] || '').length;
+  let at = null, geo;
+  g.draw = () => {
+    const W = g.clientWidth, H = g.clientHeight; if (!W) return;
+    const L = 40, R = 12, T = 10, B = 26, lo = ticks[0], hi = ticks.at(-1), n = x.length, slot = (W - L - R) / n;
+    const px = i => L + slot * (i + .5), py = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    geo = { L, slot, n, px };
+    g.replaceChildren();
+    if (band) {
+      const pts = x.map((_, i) => i).filter(i => band.lo[i] != null && band.hi[i] != null);
+      if (pts.length) g.append(svg('path', { fill: 'var(--grid)', d: 'M' + pts.map(i => `${px(i)},${py(band.hi[i])}`).join('L') + 'L' + pts.reverse().map(i => `${px(i)},${py(band.lo[i])}`).join('L') + 'Z' }));
+    }
+    for (const t of ticks) {
+      g.append(svg('line', { x1: L, x2: W - R, y1: py(t), y2: py(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)' }));
+      g.append(svg('text', { x: L - 6, y: py(t) + 4, 'text-anchor': 'end' }, nf(t, tickDigits)));
+    }
+    const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 90)));
+    for (let i = Math.floor(every / 2); i < n; i += every) { const edge = px(i) > W - 40; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
+    if (bars) {
+      const w = Math.min(24, Math.max(2, slot - 2));
+      x.forEach((_, i) => {
+        let base = 0; const seen = series.filter(s => s.vals[i] > 0);
+        seen.forEach((s, k) => {
+          const y0 = py(base), y1 = py(base += s.vals[i]), last = k === seen.length - 1, h = Math.max(.5, y0 - y1 - (last ? 0 : 2)), r = last ? Math.min(4, h, w / 2) : 0, X = px(i) - w / 2, Y = y0 - h;
+          g.append(svg('path', { fill: s.color, opacity: at == null || at === i ? 1 : .55, d: `M${X},${y0}V${Y + r}Q${X},${Y} ${X + r},${Y}H${X + w - r}Q${X + w},${Y} ${X + w},${Y + r}V${y0}Z` }));
+        });
+      });
+    } else for (const s of series) {
+      let d = '', pen = false, end;
+      s.vals.forEach((v, i) => { if (v == null) { if (!s.join) pen = false; return; } d += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`; pen = true; end = i; });
+      if (s.dots) s.vals.forEach((v, i) => v != null && g.append(svg('circle', { cx: px(i), cy: py(v), r: 4, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 1.5 })));
+      else { g.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+        if (end != null) g.append(svg('circle', { cx: px(end), cy: py(s.vals[end]), r: 4.5, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 2 })); }
+    }
+    if (at != null && !bars) {
+      g.append(svg('line', { x1: px(at), x2: px(at), y1: T, y2: H - B, stroke: 'var(--mute)' }));
+      for (const s of series) if (s.vals[at] != null) g.append(svg('circle', { cx: px(at), cy: py(s.vals[at]), r: 5, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 2 }));
+    }
+  };
+  const show = (i, cx, cy) => {
+    if (i !== at) { at = i; g.draw(); }
+    const tip = $('tip'); tip.hidden = i == null; if (i == null) return;
+    tip.replaceChildren(el('div', { textContent: (label === short ? long : label)(x[i]) }));
+    const row = (name, v, color) => { const k = el('i'); k.style.background = color; tip.append(el('div', {}, k, el('b', { textContent: `${nf(v, digits)}${v == null ? '' : unit}` }), name)); };
+    series.forEach(s => row(s.name, s.vals[i], s.color));
+    if (band && band.lo[i] != null) tip.append(el('div', { textContent: `${band.name}: ${nf(band.lo[i])}–${nf(band.hi[i])}${unit}` }));
+    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, cx + 14)) + 'px';
+    tip.style.top = Math.max(8, cy - tip.offsetHeight - 14) + 'px';
+  };
+  const point = e => { const b = g.getBoundingClientRect(); show(Math.max(0, Math.min(geo.n - 1, Math.floor((e.clientX - b.left - geo.L) / geo.slot))), e.clientX, e.clientY); };
+  g.addEventListener('pointermove', point); g.addEventListener('pointerdown', point);
+  g.addEventListener('pointerleave', () => show(null)); g.addEventListener('blur', () => show(null));
+  g.addEventListener('keydown', e => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!step) return; e.preventDefault();
+    const i = Math.max(0, Math.min(x.length - 1, (at ?? x.length) + step)), b = g.getBoundingClientRect(); show(i, b.left + geo.px(i), b.top + 60);
+  });
+  sizes.observe(g);
+  const det = el('details', {}, el('summary', { textContent: 'Als Tabelle' }));
+  det.addEventListener('toggle', () => {
+    if (!det.open || det.children.length > 1) return;
+    const rows = x.map((d, i) => [label(d), ...series.map(s => nf(s.vals[i], digits)), ...(band ? [band.lo[i] == null ? '–' : `${nf(band.lo[i])}–${nf(band.hi[i])}`] : [])]).reverse();
+    det.append(el('div', { className: 'scroll' }, table(['Datum', ...series.map(s => s.name), ...(band ? [band.name] : [])], rows)));
+  });
+  box.append(g, det);
+  return box;
+}
+function table(head, rows) {
+  return el('table', {}, el('thead', {}, el('tr', {}, ...head.map(t => el('th', { textContent: t })))),
+    el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map((t, i) => { const c = el('td', { textContent: t }); c.dataset.l = head[i]; return c; })))));
+}
+
+// ---------- Ansichten ----------
+const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
+const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
+const from = () => addDays(today(), 1 - days);
+const views = {
+  heute() {
+    const f = fit.filter(r => r.d >= from()), w = weeks(data.activities, from(), today()), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
+    const out = [];
+    if (f.length) {
+      const a = f[0].fit, b = f.at(-1).fit, diff = b - a;
+      const form = f.at(-1).form;
+      out.push(chart({ wide: true, title: `Deine Fitness ist ${Math.abs(diff) < 1.5 ? 'stabil geblieben' : diff > 0 ? 'gestiegen' : 'gesunken'}`,
+        note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt.`,
+        x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] }));
+    } else out.push(chart({ wide: true, title: 'Fitness', note: '', x: [], series: [] }));
+    const colors = { Laufen: 'var(--s1)', Rad: 'var(--s2)', Anderes: 'var(--s3)' };
+    const full = w.filter(r => !r.running), hours = mean(full.map(r => r.Laufen + r.Rad + r.Anderes));
+    out.push(chart({ title: 'Stunden pro Woche', note: `Im Schnitt ${nf(hours, 1)} Stunden. Die laufende Woche ist noch nicht vollständig.`, x, label: lab, bars: true, digits: 1, unit: ' h',
+      series: Object.keys(colors).map(k => ({ name: k, color: colors[k], vals: w.map(r => r[k]) })) }));
+    const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
+    out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
+      series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
+    const runs = data.activities.filter(a => sport(a.type) === 'Laufen' && a.hr && a.dist > 3000 && a.dur && a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? -1 : 1);
+    out.push(chart({ title: 'Laufökonomie', note: 'Meter pro Herzschlag je Lauf. Steigt der Wert, läufst du bei gleichem Puls schneller.', x: runs.map(a => a.start.slice(0, 10)), digits: 2, unit: ' m',
+      series: [{ name: 'Meter pro Herzschlag', color: 'var(--s1)', dots: true, vals: runs.map(a => a.dist / (a.dur / 60 * a.hr)) }] }));
+    const v = data.vo2.filter(r => r.v != null && r.d >= from());
+    out.push(chart({ title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.', x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
+    return out;
+  },
+  erholung() {
+    const x = range(from(), today()), out = [];
+    out.push(chart({ wide: true, title: 'Herzfrequenzvariabilität', note: 'Nächtlicher Wert im 7-Tage-Mittel. Bleibt er unter deinem Normalbereich, fehlt meist Erholung.', x, unit: ' ms',
+      band: { name: 'Normalbereich', lo: col(data.hrv, 'low', x), hi: col(data.hrv, 'high', x) }, series: [{ name: 'HRV', color: 'var(--s1)', vals: smooth(col(data.hrv, 'avg', x)) }] }));
+    out.push(chart({ title: 'Ruhepuls', note: '7-Tage-Mittel. Ein sinkender Trend spricht für bessere Ausdauer.', x, unit: ' bpm', series: [{ name: 'Ruhepuls', color: 'var(--s1)', vals: smooth(col(data.days, 'rhr', x)) }] }));
+    const hours = col(data.sleep, 'total', x).map(v => v == null ? null : v / 3600);
+    out.push(chart({ title: `${nf(mean(hours), 1)} Stunden Schlaf im Schnitt`, note: '7-Tage-Mittel der Schlafdauer.', x, digits: 1, unit: ' h', series: [{ name: 'Schlaf', color: 'var(--s1)', vals: smooth(hours) }] }));
+    out.push(chart({ title: 'Stress im Alltag', note: 'Garmins Stresswert von 0 bis 100, 7-Tage-Mittel.', x, zero: true, series: [{ name: 'Stress', color: 'var(--s1)', vals: smooth(col(data.days, 'stress', x)) }] }));
+    out.push(chart({ title: 'Body Battery', note: 'Höchster Wert des Tages, 7-Tage-Mittel.', x, zero: true, series: [{ name: 'Body Battery', color: 'var(--s1)', vals: smooth(col(data.days, 'bb', x)) }] }));
+    return out;
+  },
+  aktivitaeten() {
+    const list = data.activities.filter(a => a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? 1 : -1);
+    const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
+    const pace = a => !a.dist || !a.dur ? '' : sport(a.type) === 'Laufen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
+    const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
+    const box = el('section', { className: 'wide acts' }, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum.` }),
+      el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
+    if (list.length > shown) { const b = el('button', { textContent: 'Mehr anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
+    return [box];
+  },
+  plan() {
+    weekStart ??= monday(today());
+    const plan = data.plan?.sessions || [], end = addDays(weekStart, 6);
+    const go = n => { const b = el('button', { textContent: n < 0 ? 'Vorherige' : n > 0 ? 'Nächste' : 'Diese Woche' }); b.onclick = () => { weekStart = n ? addDays(weekStart, n) : monday(today()); render(); }; return b; };
+    const grid = el('div', { className: 'week' }, ...range(weekStart, end).map(d => {
+      const box = el('div', { className: 'day' + (d === today() ? ' today' : '') }, el('b', { textContent: day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric' }) }));
+      for (const p of plan.filter(p => p.date === d)) box.append(el('p', { textContent: `Geplant: ${p.title}${p.minutes ? `, ${p.minutes} min` : ''}` }));
+      for (const a of data.activities.filter(a => a.start.slice(0, 10) === d)) box.append(el('p', { textContent: `✓ ${a.name || 'Aktivität'}, ${Math.round((a.dur || 0) / 60)} min` }));
+      return box;
+    }));
+    return [el('section', { className: 'wide' }, el('h2', { textContent: `Woche vom ${short(weekStart)} bis ${short(end)}` }),
+      el('p', { textContent: plan.length ? 'Geplante Einheiten und was du tatsächlich trainiert hast.' : 'Noch ist kein Trainingsplan hinterlegt. Bis dahin siehst du hier deine absolvierten Einheiten.' }),
+      el('div', { className: 'weeknav' }, go(-7), go(0), go(7)), grid)];
+  },
+};
+
+function render() {
+  const name = views[location.hash.slice(1)] ? location.hash.slice(1) : 'heute';
+  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  if (!data) return;
+  $('ranges').hidden = name === 'plan';
+  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
+  sizes.disconnect(); $('tip').hidden = true;
+  $('view').replaceChildren(...views[name]());
+}
+
+function start(d) {
+  data = d; fit = fitness(data.activities, today());
+  const a = advice(data, fit, today());
+  $('title').textContent = a.title;
+  $('state').textContent = data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : a.signals.length ? 'Einschätzung aus deinen letzten Garmin-Werten.' : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
+  $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
+  const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
+  $('stamp').textContent = `Stand ${new Date(data.generated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ` + (data.missing.length ? `Nicht abrufbar: ${data.missing.map(m => names[m]).join(', ')}. ` : '') + 'Zur Orientierung, kein medizinischer Rat.';
+  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = !!data.demo;
+  render();
+}
+
+// ---------- Entschlüsselung im Browser ----------
+const raw = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function derive(pw, box) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: raw(box.salt), iterations: box.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+const open = async (key, box) => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(box.iv) }, key, raw(box.data))));
+// Gespeichert wird nur ein nicht auslesbarer Schlüssel, nie das Passwort.
+function store(mode, run) {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('fitnessbudy', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('keys');
+    r.onerror = () => no(r.error);
+    r.onsuccess = () => { const q = run(r.result.transaction('keys', mode).objectStore('keys')); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); };
+  });
+}
+
+function lock(box) {
+  $('title').textContent = 'Fitnessbudy'; $('state').textContent = 'Deine Werte sind verschlüsselt. Gib dein Dashboard-Passwort ein.';
+  $('lock').hidden = false; $('pw').focus();
+  $('lock').onsubmit = async e => {
+    e.preventDefault(); $('lockmsg').textContent = 'Wird geöffnet …';
+    let key, plain;
+    try { key = await derive($('pw').value, box); plain = await open(key, box); }
+    catch { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
+    $('pw').value = ''; $('lockmsg').textContent = '';
+    if ($('keep').checked) await store('readwrite', s => s.put(key, 'key')).catch(() => {});
+    start(plain);
+  };
+}
+
+async function boot() {
+  if (document.documentElement.dataset.demo != null) return start(demoData());
+  let res;
+  try { res = await fetch('data.enc.json', { cache: 'no-cache' }); }
+  catch { $('state').textContent = 'Die Daten sind gerade nicht erreichbar. Prüfe deine Verbindung und lade die Seite neu.'; return; }
+  if (res.status === 404) return start(demoData());
+  if (!res.ok) { $('state').textContent = `Die Daten konnten nicht geladen werden (Fehler ${res.status}).`; return; }
+  const box = await res.json();
+  const key = await store('readonly', s => s.get('key')).catch(() => null);
+  if (key) try { return start(await open(key, box)); } catch { /* Passwort wurde geändert */ }
+  lock(box);
+}
+
+$('lanes').replaceChildren(...[0, 1, 2, 3, 4, 5].map(i => svg('path', { d: `M-20,${400 - i * 34}H820A${310 - i * 34},${310 - i * 34} 0 0 0 820,${-220 + i * 34}` })));
+document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; render(); });
+$('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
+addEventListener('hashchange', render);
+render();
+boot();
