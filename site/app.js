@@ -317,7 +317,6 @@ async function boot() {
   lock(box);
 }
 
-$('lanes').replaceChildren(...[0, 1, 2, 3, 4, 5].map(i => svg('path', { d: `M-20,${400 - i * 34}H820A${310 - i * 34},${310 - i * 34} 0 0 0 820,${-220 + i * 34}` })));
 document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; try { localStorage.fitnessbudyDays = days; } catch { /* privat */ } render(); });
 try { if ([42, 91, 182, 365].includes(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays; } catch { /* privat */ }
 $('refresh').onclick = refresh;
