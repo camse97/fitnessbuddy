@@ -1,5 +1,5 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, monday, mean, sport, loadOf, fitness, weeks, advice, range } from './stats.js';
+import { iso, day, addDays, monday, mean, sport, bike, rhythm, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -7,7 +7,7 @@ const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: '
 const long = d => day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const hm = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 const today = () => iso(new Date());
-let data, fit, days = 91, weekStart, shown = 30;
+let data, fit, days = 91, weekStart, shown = 30, only = null;
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -85,7 +85,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     if (i !== at) { at = i; g.draw(); }
     const tip = $('tip'); tip.hidden = i == null; if (i == null) return;
     tip.replaceChildren(el('div', { textContent: (label === short ? long : label)(x[i]) }));
-    const row = (name, v, color) => { const k = el('i'); k.style.background = color; tip.append(el('div', {}, k, el('b', { textContent: `${nf(v, digits)}${v == null ? '' : unit}` }), name)); };
+    const row = (name, v, color) => { if (v == null && series.length > 1) return; const k = el('i'); k.style.background = color; tip.append(el('div', {}, k, el('b', { textContent: `${nf(v, digits)}${v == null ? '' : unit}` }), name)); };
     series.forEach(s => row(s.name, s.vals[i], s.color));
     if (band && band.lo[i] != null) tip.append(el('div', { textContent: `${band.name}: ${nf(band.lo[i])}–${nf(band.hi[i])}${unit}` }));
     tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, cx + 14)) + 'px';
@@ -114,32 +114,47 @@ function table(head, rows) {
 }
 
 // ---------- Ansichten ----------
+const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
+const stack = (rows, keys) => keys.map((k, i) => ({ name: k, color: COLORS[i], vals: rows.map(r => r[k]) })).filter(s => s.vals.some(v => v > 0));
+function rhythmBox() {
+  const list = rhythm(data.activities, today()), due = list.filter(r => r.open);
+  const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+  const rows = list.map(r => {
+    const bar = el('span', { className: 'steps' }, ...Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' })));
+    return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
+      el('span', { textContent: `${r.days === 7 ? 'diese Woche' : `letzte ${r.days} Tage`}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
+      el('small', { textContent: `Schnitt über 8 Wochen: ${nf(r.average, 1)}` }));
+  });
+  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : 'Dein Rhythmus ist erfüllt' }),
+    el('p', { textContent: 'Rad und Gym zählen je Kalenderwoche, Joggen und Padel über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.' }), el('ul', { className: 'rhythm' }, ...rows));
+}
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
 const from = () => addDays(today(), 1 - days);
 const views = {
   heute() {
     const f = fit.filter(r => r.d >= from()), w = weeks(data.activities, from(), today()), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
-    const out = [];
+    const out = [rhythmBox()];
     if (f.length) {
       const a = f[0].fit, b = f.at(-1).fit, diff = b - a;
       const form = f.at(-1).form;
       out.push(chart({ wide: true, title: `Deine Fitness ist ${Math.abs(diff) < 1.5 ? 'stabil geblieben' : diff > 0 ? 'gestiegen' : 'gesunken'}`,
-        note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt.`,
+        note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt. Krafttraining zählt hier eher zu wenig, weil Garmin die Belastung aus dem Puls ableitet.`,
         x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] }));
     } else out.push(chart({ wide: true, title: 'Fitness', note: '', x: [], series: [] }));
-    const colors = { Laufen: 'var(--s1)', Rad: 'var(--s2)', Anderes: 'var(--s3)' };
-    const full = w.filter(r => !r.running), hours = mean(full.map(r => r.Laufen + r.Rad + r.Anderes));
+    const full = w.filter(r => !r.running), hours = mean(full.map(r => SPORTS.reduce((t, k) => t + r[k], 0)));
     out.push(chart({ title: 'Stunden pro Woche', note: `Im Schnitt ${nf(hours, 1)} Stunden. Die laufende Woche ist noch nicht vollständig.`, x, label: lab, bars: true, digits: 1, unit: ' h',
-      series: Object.keys(colors).map(k => ({ name: k, color: colors[k], vals: w.map(r => r[k]) })) }));
+      series: stack(w, SPORTS) }));
+    const climb = mean(full.map(r => BIKES.reduce((t, k) => t + r[k], 0)));
+    out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, BIKES) }));
     const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
-    out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
+    out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche, nur Rad und Joggen. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
       series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
-    const runs = data.activities.filter(a => sport(a.type) === 'Laufen' && a.hr && a.dist > 3000 && a.dur && a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? -1 : 1);
-    out.push(chart({ title: 'Laufökonomie', note: 'Meter pro Herzschlag je Lauf. Steigt der Wert, läufst du bei gleichem Puls schneller.', x: runs.map(a => a.start.slice(0, 10)), digits: 2, unit: ' m',
-      series: [{ name: 'Meter pro Herzschlag', color: 'var(--s1)', dots: true, vals: runs.map(a => a.dist / (a.dur / 60 * a.hr)) }] }));
+    const rides = data.activities.filter(a => ['Mountainbike', 'Gravel'].includes(bike(a)) && a.elev > 0 && a.dur > 1800 && a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? -1 : 1);
+    out.push(chart({ title: 'Höhenmeter pro Fahrstunde', note: 'Je Ausfahrt ab 30 Minuten. Der Wert hängt stark von der Strecke ab, vergleiche also ähnliche Touren.', x: rides.map(a => a.start.slice(0, 10)), zero: true, unit: ' m/h',
+      series: ['Mountainbike', 'Gravel'].map((name, i) => ({ name, color: COLORS[i], dots: true, vals: rides.map(a => bike(a) === name ? a.elev / (a.dur / 3600) : null) })).filter(s => s.vals.some(v => v != null)) }));
     const v = data.vo2.filter(r => r.v != null && r.d >= from());
-    out.push(chart({ title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.', x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
+    out.push(chart({ wide: true, title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.', x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
     return out;
   },
   erholung() {
@@ -154,11 +169,12 @@ const views = {
     return out;
   },
   aktivitaeten() {
-    const list = data.activities.filter(a => a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? 1 : -1);
+    const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || sport(a) === only)).sort((a, b) => a.start < b.start ? 1 : -1);
+    const chips = el('div', { className: 'chips' }, ...[null, ...SPORTS].map(k => { const b = el('button', { textContent: k ?? 'Alle' }); b.setAttribute('aria-pressed', only === k); b.onclick = () => { only = k; shown = 30; render(); }; return b; }));
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
-    const pace = a => !a.dist || !a.dur ? '' : sport(a.type) === 'Laufen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
+    const pace = a => !a.dist || !a.dur ? '' : sport(a) !== 'Rad' && sport(a) !== 'Joggen' ? '' : sport(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
     const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
-    const box = el('section', { className: 'wide acts' }, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum.` }),
+    const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum.` }),
       el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
     if (list.length > shown) { const b = el('button', { textContent: 'Mehr anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
     return [box];

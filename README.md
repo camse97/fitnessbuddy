@@ -35,6 +35,8 @@ einschalten.
   locker, zwei oder mehr bedeuten Erholung. Das sind Faustregeln, kein
   medizinischer Rat.
 
+- **Rhythmus**: Ziele je Sportart stehen als `RHYTHM` in `site/stats.js`.
+
 ## Entwickeln
 
     python -m http.server -d site 8000

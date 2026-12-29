@@ -5,11 +5,42 @@ export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n);
 export const monday = s => addDays(s, -((day(s).getDay() + 6) % 7));
 export const mean = a => { const b = a.filter(v => v != null); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
 
-export function sport(type = '') {
-  type = type || '';
-  if (/run|treadmill/.test(type)) return 'Laufen';
-  if (/cycl|bik|ride|bmx/.test(type)) return 'Rad';
+// Dein Trainingsrhythmus: `times` Einheiten in `days` Tagen. 7 heisst Kalenderwoche ab Montag,
+// alles andere ein gleitendes Fenster bis heute.
+export const RHYTHM = [
+  { sport: 'Rad', times: 3, days: 7 },
+  { sport: 'Gym', times: 3, days: 7 },
+  { sport: 'Joggen', times: 1, days: 14 },
+  { sport: 'Padel', times: 1, days: 14 },
+];
+export const SPORTS = ['Rad', 'Gym', 'Joggen', 'Padel', 'Anderes'];
+export const BIKES = ['Mountainbike', 'Gravel', 'Übriges Rad'];
+const MIN_SECONDS = 15 * 60; // kürzere Aufzeichnungen zählen nicht als Einheit
+
+export function sport(a) {
+  const type = a.type || '';
+  if (/padel|paddelball/.test(type) || /\bpadel\b/i.test(a.name || '')) return 'Padel';
+  if (/cycling|biking|bike|bmx|cyclocross|virtual_ride/.test(type)) return 'Rad';
+  if (/running|treadmill|\brun\b|_run$/.test(type)) return 'Joggen';
+  if (/strength|hiit|fitness_equipment|indoor_cardio/.test(type)) return 'Gym';
   return 'Anderes';
+}
+export function bike(a) {
+  if (sport(a) !== 'Rad') return null;
+  if (/mountain|downhill|enduro/.test(a.type)) return 'Mountainbike';
+  return /gravel|cyclocross/.test(a.type) ? 'Gravel' : 'Übriges Rad';
+}
+
+// Stand jedes Ziels: erledigt im aktuellen Fenster, letzte Einheit und Schnitt der letzten 8 vollen Wochen.
+export function rhythm(activities, today) {
+  const start8 = addDays(monday(today), -56);
+  return RHYTHM.map(goal => {
+    const dates = activities.filter(a => sport(a) === goal.sport && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
+    const start = goal.days === 7 ? monday(today) : addDays(today, 1 - goal.days);
+    const done = dates.filter(d => d >= start && d <= today).length;
+    const past = dates.filter(d => d >= start8 && d < monday(today)).length;
+    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: past / 56 * goal.days };
+  });
 }
 
 // Garmins Trainingsbelastung; fehlt sie, eine Schätzung aus Zeit in Pulszonen.
@@ -39,9 +70,14 @@ export function weeks(activities, from, to) {
   const out = [];
   for (let w = monday(from); w <= to; w = addDays(w, 7)) {
     const end = addDays(w, 6), list = activities.filter(a => a.start.slice(0, 10) >= w && a.start.slice(0, 10) <= end);
-    const row = { w, end, running: end > to, Laufen: 0, Rad: 0, Anderes: 0, km: 0, low: 0, mid: 0, high: 0 };
+    const row = { w, end, running: end > to, low: 0, mid: 0, high: 0 };
+    for (const k of SPORTS) row[k] = 0;
+    for (const k of BIKES) row[k] = 0; // Höhenmeter
     for (const a of list) {
-      row[sport(a.type)] += (a.dur || 0) / 3600;
+      const s = sport(a);
+      row[s] += (a.dur || 0) / 3600;
+      if (s === 'Rad') row[bike(a)] += a.elev || 0;
+      if (s !== 'Rad' && s !== 'Joggen') continue; // Pulszonen sagen nur bei Ausdauer etwas aus
       const z = a.z || [0, 0, 0, 0, 0];
       row.low += (z[0] + z[1]) / 3600; row.mid += z[2] / 3600; row.high += (z[3] + z[4]) / 3600;
     }
