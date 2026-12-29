@@ -31,15 +31,25 @@ export function bike(a) {
   return /gravel|cyclocross/.test(a.type) ? 'Gravel' : 'Übriges Rad';
 }
 
+const sessions = (activities, name) => activities.filter(a => sport(a) === name && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
+const lastWeeks = (dates, today) => dates.filter(d => d >= addDays(monday(today), -56) && d < monday(today)).length;
+
+// Ziele für Gäste: was sie in den letzten 8 vollen Wochen im Schnitt geschafft haben.
+export function ownRhythm(activities, today) {
+  return SPORTS.flatMap(name => {
+    const perWeek = lastWeeks(sessions(activities, name), today) / 8;
+    if (perWeek >= .75) return [{ sport: name, times: Math.round(perWeek), days: 7 }];
+    return perWeek >= .25 ? [{ sport: name, times: 1, days: 14 }] : [];
+  });
+}
+
 // Stand jedes Ziels: erledigt im aktuellen Fenster, letzte Einheit und Schnitt der letzten 8 vollen Wochen.
-export function rhythm(activities, today) {
-  const start8 = addDays(monday(today), -56);
-  return RHYTHM.map(goal => {
-    const dates = activities.filter(a => sport(a) === goal.sport && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
+export function rhythm(activities, today, goals = RHYTHM) {
+  return goals.map(goal => {
+    const dates = sessions(activities, goal.sport);
     const start = goal.days === 7 ? monday(today) : addDays(today, 1 - goal.days);
     const done = dates.filter(d => d >= start && d <= today).length;
-    const past = dates.filter(d => d >= start8 && d < monday(today)).length;
-    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: past / 56 * goal.days };
+    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: lastWeeks(dates, today) / 56 * goal.days };
   });
 }
 

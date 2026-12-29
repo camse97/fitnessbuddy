@@ -1,5 +1,5 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, monday, mean, sport, rhythm, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
+import { iso, day, addDays, monday, mean, sport, rhythm, ownRhythm, RHYTHM, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -139,8 +139,9 @@ function dailyCharts() {
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
 const stack = (rows, keys) => keys.map((k, i) => ({ name: k, color: COLORS[i], vals: rows.map(r => r[k]) })).filter(s => s.vals.some(v => v > 0));
 function rhythmBox() {
-  const list = rhythm(data.activities, today()), due = list.filter(r => r.open);
+  const goals = data.guest ? ownRhythm(data.activities, today()) : RHYTHM, list = rhythm(data.activities, today(), goals), due = list.filter(r => r.open);
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+  if (!list.length) return null;
   const rows = list.map(r => {
     const bar = el('span', { className: 'steps' }, ...Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' })));
     return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
@@ -148,7 +149,7 @@ function rhythmBox() {
       el('small', { textContent: `Schnitt über 8 Wochen: ${nf(r.average, 1)}` }));
   });
   return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : 'Dein Rhythmus ist erfüllt' }),
-    el('p', { textContent: 'Rad und Gym zählen je Kalenderwoche, Joggen und Padel über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.' }), el('ul', { className: 'rhythm' }, ...rows));
+    el('p', { textContent: (data.guest ? 'Die Ziele entsprechen deinem Schnitt der letzten 8 Wochen.' : 'Rad und Gym zählen je Kalenderwoche, Joggen und Padel über die letzten 14 Tage.') + ' Einheiten ab 15 Minuten zählen.' }), el('ul', { className: 'rhythm' }, ...rows));
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
@@ -167,8 +168,9 @@ const views = {
     const full = w.filter(r => !r.running), hours = mean(full.map(r => SPORTS.reduce((t, k) => t + r[k], 0)));
     out.push(chart({ title: 'Stunden pro Woche', note: `Im Schnitt ${nf(hours, 1)} Stunden. Die laufende Woche ist noch nicht vollständig.`, x, label: lab, bars: true, digits: 1, unit: ' h',
       series: stack(w, SPORTS) }));
+    const riding = w.some(r => BIKES.some(k => r[k] > 0));
     const climb = mean(full.map(r => BIKES.reduce((t, k) => t + r[k], 0)));
-    out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, BIKES) }));
+    if (riding) out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, BIKES) }));
     const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
     out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche, nur Rad und Joggen. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
       series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
@@ -222,7 +224,7 @@ function render() {
   $('ranges').hidden = name === 'plan';
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
   sizes.disconnect(); $('tip').hidden = true;
-  $('top').replaceChildren(...(name === 'heute' ? [rhythmBox(), todayBox()] : []));
+  $('top').replaceChildren(...(name === 'heute' ? [rhythmBox(), todayBox()].filter(Boolean) : []));
   $('view').replaceChildren(...views[name]());
 }
 
@@ -230,13 +232,13 @@ function start(d) {
   data = d; fit = fitness(data.activities, today());
   const a = advice(data, fit, today());
   $('title').textContent = a.title;
-  $('state').textContent = data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : a.signals.length ? 'Einschätzung aus deinen letzten Garmin-Werten.' : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
+  $('state').textContent = data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : Date.now() - Date.parse(data.generated) > 864e5 ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : a.signals.length ? `${data.name ? `Hallo ${data.name}. ` : ''}Einschätzung aus deinen letzten Garmin-Werten.` : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
   $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
   const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
   const seen = [['Einheit', data.activities], ['Schlaf', data.sleep.filter(r => r.total)], ['Tageswerte', data.days.filter(r => r.rhr)]].map(([n, r]) => `${n} ${r.length ? short(last(r)) : 'keine'}`).join(', ');
   $('stamp').textContent = `Stand ${new Date(data.generated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} (neueste Garmin-Daten: ${seen}). ` + (data.missing.length ? `Nicht abrufbar: ${data.missing.map(m => names[m]).join(', ')}. ` : '') + 'Zur Orientierung, kein medizinischer Rat.';
-  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = $('sync').hidden = !!data.demo;
+  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = !!data.demo; $('sync').hidden = !!data.demo || !!data.guest;
   render();
 }
 
@@ -247,6 +249,13 @@ async function derive(pw, box) {
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: raw(box.salt), iterations: box.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
 }
 const open = async (key, box) => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(box.iv) }, key, raw(box.data))));
+// Die Datei enthält einen Block je Person. Ein Passwort öffnet nur den eigenen.
+async function unlock(key, file) {
+  for (const box of [file, ...(file.others || [])]) {
+    try { const plain = await open(key, box); unlocked = { key, iv: box.iv }; return plain; } catch { /* Block einer anderen Person */ }
+  }
+  return null;
+}
 // Gespeichert wird nur ein nicht auslesbarer Schlüssel, nie das Passwort.
 function store(mode, run) {
   return new Promise((ok, no) => {
@@ -258,16 +267,15 @@ function store(mode, run) {
 }
 
 function lock(box) {
-  $('title').textContent = 'Fitnessbudy'; $('state').textContent = 'Deine Werte sind verschlüsselt. Gib dein Dashboard-Passwort ein.';
+  $('title').textContent = 'Fitnessbudy'; $('state').textContent = 'Gib dein Passwort ein, um dein eigenes Dashboard zu öffnen.';
   $('lock').hidden = false; $('pw').focus();
   $('lock').onsubmit = async e => {
     e.preventDefault(); $('lockmsg').textContent = 'Wird geöffnet …';
-    let key, plain;
-    try { key = await derive($('pw').value, box); plain = await open(key, box); }
-    catch { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
+    const key = await derive($('pw').value, box), plain = await unlock(key, box);
+    if (!plain) { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
     $('pw').value = ''; $('lockmsg').textContent = '';
     if ($('keep').checked) await store('readwrite', s => s.put(key, 'key')).catch(() => {});
-    unlocked = { key, iv: box.iv }; start(plain);
+    start(plain);
   };
 }
 
@@ -283,6 +291,7 @@ async function refresh() {
   try {
     say('Garmin wird abgefragt, das dauert etwa eine Minute …');
     const began = Date.now();
+    let failed = 0; // Der neue Stand kann etwas nach dem Ablauf eintreffen
     const res = await api('workflows/dashboard.yml/dispatches', { method: 'POST', body: '{"ref":"main"}' });
     if (res.status === 401 || res.status === 403 || res.status === 404) return say('GitHub lehnt den Zugang ab, vermutlich ist der Schlüssel für diesen Knopf abgelaufen.');
     if (!res.ok) return say(`GitHub konnte nicht starten (Fehler ${res.status}).`);
@@ -291,13 +300,13 @@ async function refresh() {
       const next = await fetch(`data.enc.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
       const box = next?.ok ? await next.json().catch(() => null) : null;
       if (box && box.iv !== unlocked.iv) {
-        let plain;
-        try { plain = await open(unlocked.key, box); } catch { return say('Das Passwort wurde geändert. Lade die Seite neu.'); }
-        unlocked.iv = box.iv; start(plain); return say('Aktualisiert.');
+        const plain = await unlock(unlocked.key, box);
+        if (!plain) return say('Das Passwort wurde geändert. Lade die Seite neu.');
+        start(plain); return say('Aktualisiert.');
       }
       const list = await api('workflows/dashboard.yml/runs?event=workflow_dispatch&per_page=1').then(x => x.ok ? x.json() : null).catch(() => null);
       const run = list?.workflow_runs?.[0];
-      if (run && Date.parse(run.created_at) > began - 60e3 && run.status === 'completed' && run.conclusion !== 'success') return say('Die Aktualisierung ist fehlgeschlagen. ', link(run.html_url, 'Protokoll ansehen'));
+      if (run && Date.parse(run.created_at) > began - 60e3 && run.status === 'completed' && run.conclusion !== 'success' && ++failed > 2) return say('Die Aktualisierung ist fehlgeschlagen. ', link(run.html_url, 'Protokoll ansehen'));
     }
     say('Das dauert länger als üblich. ', link(runs, 'Stand bei GitHub ansehen'));
   } catch { say('Keine Verbindung zu GitHub. Versuch es später noch einmal.'); }
@@ -313,7 +322,8 @@ async function boot() {
   if (!res.ok) { $('state').textContent = `Die Daten konnten nicht geladen werden (Fehler ${res.status}).`; return; }
   const box = await res.json();
   const key = await store('readonly', s => s.get('key')).catch(() => null);
-  if (key) try { const plain = await open(key, box); unlocked = { key, iv: box.iv }; return start(plain); } catch { /* Passwort wurde geändert */ }
+  const plain = key && await unlock(key, box); // null, wenn das Passwort geändert wurde
+  if (plain) return start(plain);
   lock(box);
 }
 

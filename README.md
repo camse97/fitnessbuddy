@@ -26,6 +26,19 @@ erstellen und das Secret ersetzen. GitHub pausiert Zeitpläne in öffentlichen
 Repositorys nach 60 Tagen ohne Aktivität; unter „Actions“ lassen sie sich wieder
 einschalten.
 
+## Weitere Personen
+
+Bis zu fünf weitere Personen bekommen unter derselben Adresse ihr eigenes
+Dashboard. Je Person drei Secrets, `<n>` ist ein freier Platz von 2 bis 6:
+
+- `PERSON_<n>_GARMIN_KEY`: Personal API Key aus dem Garmin-Konto der Person
+- `PERSON_<n>_PASSWORD`: eigenes Passwort, mindestens 16 Zeichen
+- `PERSON_<n>_NAME` (optional): Vorname für die Begrüssung
+
+Jedes Passwort öffnet nur die eigenen Werte. Zum Entfernen die Secrets löschen
+und den Ablauf neu starten. Scheitert der Abruf einer Person, bleibt ihr letzter
+Stand online. Wer das Repository verwaltet, könnte die Daten aller einsehen.
+
 ## Kennzahlen
 
 - **Fitness, Ermüdung, Form**: exponentiell gewichtetes Mittel der

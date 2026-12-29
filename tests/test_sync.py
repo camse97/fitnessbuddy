@@ -112,6 +112,43 @@ class SyncTest(unittest.TestCase):
         with self.assertRaises(InvalidTag):
             read(b"falsch")
 
+    def test_people_are_separate(self):
+        env = {"GARMIN_PERSONAL_API_KEY": "k1", "DASHBOARD_PASSWORD": "a" * 16, "DASHBOARD_REFRESH_TOKEN": "geheim",
+               "PERSON_2_GARMIN_KEY": "k2", "PERSON_2_PASSWORD": "b" * 16, "PERSON_2_NAME": "Anna",
+               "PERSON_3_GARMIN_KEY": "k3", "PERSON_3_PASSWORD": "b" * 16,
+               "PERSON_4_GARMIN_KEY": "k4", "PERSON_4_PASSWORD": "kurz",
+               "PERSON_5_GARMIN_KEY": "", "PERSON_5_PASSWORD": ""}
+        boxes, problems = sync.build(env, fetch=lambda key: {"owner": key}, previous=lambda _: {})
+        self.assertEqual(sorted(boxes), [1, 2])
+        self.assertEqual(sorted(problems), [3, 4])
+        one, two = self.read(boxes[1], "a" * 16), self.read(boxes[2], "b" * 16)
+        self.assertEqual((one["owner"], one["refresh"]["token"]), ("k1", "geheim"))
+        self.assertEqual((two["owner"], two["name"], two["guest"]), ("k2", "Anna", True))
+        self.assertNotIn("refresh", two)
+        self.assertNotIn("plan", two)
+        with self.assertRaises(InvalidTag):
+            self.read(boxes[2], "a" * 16)
+
+    def test_failed_person_keeps_last_state(self):
+        env = {"GARMIN_PERSONAL_API_KEY": "k1", "DASHBOARD_PASSWORD": "a" * 16,
+               "PERSON_2_GARMIN_KEY": "k2", "PERSON_2_PASSWORD": "b" * 16}
+
+        def fetch(key):
+            if key == "k2":
+                raise HttpError(401)
+            return {"owner": key}
+
+        boxes, problems = sync.build(env, fetch=fetch, previous=lambda _: {1: "alt", 2: "alt", 3: "entfernt"})
+        self.assertEqual(boxes[2], "alt")
+        self.assertNotEqual(boxes[1], "alt")
+        self.assertNotIn(3, boxes)
+        self.assertIn("abgelaufen", problems[2])
+
+    def read(self, box, password):
+        raw = {k: base64.b64decode(box[k]) for k in ("salt", "iv", "data")}
+        key = PBKDF2HMAC(hashes.SHA256(), 32, raw["salt"], box["iter"]).derive(password.encode())
+        return json.loads(AESGCM(key).decrypt(raw["iv"], raw["data"], None))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitness, weeks, advice, monday, sport, bike, rhythm, addDays } from '../site/stats.js';
+import { fitness, weeks, advice, monday, sport, bike, rhythm, ownRhythm, addDays } from '../site/stats.js';
 
 const T = '2026-12-29';
 const run = (d, load = 70) => ({ type: 'running', start: d + ' 08:00:00', dur: 3600, load, z: [0, 3000, 600, 0, 0] });
@@ -32,4 +32,9 @@ test('Empfehlung', () => {
   const d = { hrv: [{ d: T, avg: 40, low: 50, high: 70 }], days: [], sleep: [{ d: T, total: 5 * 3600, score: 50 }] };
   assert.equal(advice(d, [], T).title, 'Heute ist Erholung dran');
   assert.equal(advice({ hrv: [{ d: '2026-12-01', avg: 60, low: 50 }], days: [], sleep: [] }, [], T).title, 'Keine aktuellen Erholungswerte');
+});
+test('Ziele für Gäste folgen dem eigenen Schnitt', () => {
+  const list = Array.from({ length: 8 }, (_, w) => [0, 2].map(i => run(addDays('2026-12-21', i - 7 * w)))).flat().concat({ type: 'padel', start: '2026-12-10 10:00:00', dur: 3600 }, { type: 'padel', start: '2026-11-20 10:00:00', dur: 3600 });
+  assert.deepEqual(ownRhythm(list, T), [{ sport: 'Joggen', times: 2, days: 7 }, { sport: 'Padel', times: 1, days: 14 }]);
+  assert.deepEqual(ownRhythm([], T), []);
 });

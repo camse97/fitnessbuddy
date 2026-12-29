@@ -1,8 +1,10 @@
-"""Holt die eigenen Garmin-Daten und schreibt sie verschlüsselt nach site/data.enc.json.
+"""Holt die Garmin-Daten jeder Person und schreibt sie nach site/data.enc.json.
 
-Umgebungsvariablen: GARMIN_PERSONAL_API_KEY, DASHBOARD_PASSWORD
+Jede Person wird mit ihrem eigenen Passwort verschlüsselt. Platz 1 nutzt
+GARMIN_PERSONAL_API_KEY und DASHBOARD_PASSWORD, die Plätze 2 bis 6 nutzen
+PERSON_<n>_GARMIN_KEY, PERSON_<n>_PASSWORD und wahlweise PERSON_<n>_NAME.
 Das Protokoll eines öffentlichen Repositorys ist öffentlich. Deshalb gibt dieses
-Skript nur Anzahlen und Statuscodes aus, nie Messwerte oder Antworttexte.
+Skript nur Platznummern und Statuscodes aus, nie Namen, Messwerte oder Antworttexte.
 """
 
 import base64
@@ -11,6 +13,7 @@ import json
 import os
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -24,6 +27,7 @@ HISTORY_DAYS = 365 + 60  # 60 Tage Vorlauf, damit die Fitnesskurve über ein gan
 PAGE = 99
 ITERATIONS = 600_000
 MIN_PASSWORD = 16
+SLOTS = range(1, 7)
 # Fest, damit ein Gerät angemeldet bleiben kann. Ein Salt ist nicht geheim.
 SALT = bytes.fromhex("e2881db966d39f520e6c0c3fc1c7813d")
 
@@ -133,8 +137,6 @@ def fetch_activities(client, start, end):
         for a in search(client, start=0)
         if (a.get("startTimeLocal") or "") >= start.isoformat()
     }
-    extra = newest.keys() - found.keys()
-    print(f"Einheiten: {len(found)} mit Datumsfilter, {len(extra)} zusätzlich ohne Filter")
     return [activity(a) for a in (newest | found).values() if a.get("startTimeLocal")]
 
 
@@ -165,21 +167,6 @@ def collect(client, today):
     return data
 
 
-def report_freshness(client, data, today):
-    """Nur Ja/Nein, damit das öffentliche Protokoll keine Trainingstage verrät."""
-    since = (today - dt.timedelta(days=14)).isoformat()
-    fresh = {
-        "Einheiten": any(a["start"] >= since for a in data["activities"]),
-        "Tageswerte": any(r["d"] >= since and r["rhr"] for r in data["days"]),
-        "Schlaf": any(r["d"] >= since and r["total"] for r in data["sleep"]),
-    }
-    if not fresh["Einheiten"]:
-        rows = search(client, start=0, excludeChildren="false")
-        fresh["Teileinheiten"] = any((a.get("startTimeLocal") or "") >= since for a in rows)
-    for name, ok in fresh.items():
-        print(f"{name} aus den letzten 14 Tagen: {'ja' if ok else 'nein'}")
-
-
 def encrypt(data, password):
     key = PBKDF2HMAC(hashes.SHA256(), 32, SALT, ITERATIONS).derive(password.encode())
     nonce = os.urandom(12)
@@ -188,38 +175,89 @@ def encrypt(data, password):
     return {"v": 1, "iter": ITERATIONS, "salt": b64(SALT), "iv": b64(nonce), "data": b64(sealed)}
 
 
-def main():
-    api_key = os.environ.get("GARMIN_PERSONAL_API_KEY", "").strip()
-    password = os.environ.get("DASHBOARD_PASSWORD", "")
-    if not api_key and not password:
-        print("Noch keine Secrets hinterlegt: Die Seite zeigt Beispieldaten.")
-        return
-    if not api_key:
-        sys.exit("Das Secret mit dem Garmin-Schlüssel fehlt, ist leer oder heisst anders.")
-    if len(password) < MIN_PASSWORD:
-        sys.exit(f"Das Secret DASHBOARD_PASSWORD fehlt oder hat weniger als {MIN_PASSWORD} Zeichen.")
+def read_people(env):
+    """Belegte Plätze mit Schlüssel, Passwort und Name; dazu verständliche Fehler."""
+    people, problems = {}, {}
+    for slot in SLOTS:
+        names = ("GARMIN_PERSONAL_API_KEY", "DASHBOARD_PASSWORD") if slot == 1 else (f"PERSON_{slot}_GARMIN_KEY", f"PERSON_{slot}_PASSWORD")
+        api_key, password = env.get(names[0], "").strip(), env.get(names[1], "")
+        if not api_key and not password:
+            continue
+        if not api_key:
+            problems[slot] = "Der Garmin-Schlüssel fehlt oder das Secret heisst anders."
+        elif len(password) < MIN_PASSWORD:
+            problems[slot] = f"Das Passwort fehlt oder hat weniger als {MIN_PASSWORD} Zeichen."
+        elif password in [p["password"] for p in people.values()]:
+            problems[slot] = "Dieses Passwort nutzt schon jemand anderes. Jede Person braucht ein eigenes."
+        else:
+            people[slot] = {"key": api_key, "password": password, "name": env.get(f"PERSON_{slot}_NAME", "").strip()}
+    return people, problems
 
+
+def fetch_garmin(api_key):
     from garmin_personal_api import GarminPersonalApiClient, PersonalApiAuthenticator
 
-    try:
-        with PersonalApiAuthenticator() as auth:
-            token = with_retry(lambda: auth.obtain_token(api_key))
-        with GarminPersonalApiClient(token.access_token) as client:
-            data = collect(client, dt.date.today())
-            report_freshness(client, data, dt.date.today())
-    except Exception as exc:
-        status = getattr(exc, "status_code", None)
-        hint = " Der Garmin-Schlüssel ist vermutlich abgelaufen." if status in (400, 401, 403) else ""
-        sys.exit(f"Garmin-Abruf fehlgeschlagen ({status or type(exc).__name__}).{hint}")
+    with PersonalApiAuthenticator() as auth:
+        token = with_retry(lambda: auth.obtain_token(api_key))
+    with GarminPersonalApiClient(token.access_token) as client:
+        return collect(client, dt.date.today())
 
-    data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-    # Darf nur diesen Ablauf starten und wird erst nach der Passworteingabe lesbar.
-    if token := os.environ.get("DASHBOARD_REFRESH_TOKEN", "").strip():
-        data["refresh"] = {"repo": os.environ.get("GITHUB_REPOSITORY"), "token": token}
-    if PLAN.exists():
-        data["plan"] = json.loads(PLAN.read_text())
-    OUT.write_text(json.dumps(encrypt(data, password)))
-    print("Verschlüsselt gespeichert.")
+
+def previous_boxes(env):
+    """Zuletzt veröffentlichte, verschlüsselte Stände, falls ein Abruf scheitert."""
+    owner, _, repo = env.get("GITHUB_REPOSITORY", "").partition("/")
+    if not repo:
+        return {}
+    try:
+        with urllib.request.urlopen(f"https://{owner}.github.io/{repo}/data.enc.json", timeout=30) as res:
+            old = json.load(res)
+        return {1: {k: v for k, v in old.items() if k != "others"}} | {b["slot"]: b for b in old.get("others", [])}
+    except (OSError, ValueError):
+        return {}
+
+
+def build(env, fetch=fetch_garmin, previous=previous_boxes):
+    people, problems = read_people(env)
+    boxes = {}
+    for slot, person in people.items():
+        try:
+            data = fetch(person["key"])
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            hint = " Der Garmin-Schlüssel ist vermutlich abgelaufen." if status in (400, 401, 403) else ""
+            problems[slot] = f"Garmin-Abruf fehlgeschlagen ({status or type(exc).__name__}).{hint}"
+            continue
+        data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        if slot == 1:
+            # Der Zugang für den Knopf und der Plan gehören nur Platz 1.
+            if token := env.get("DASHBOARD_REFRESH_TOKEN", "").strip():
+                data["refresh"] = {"repo": env.get("GITHUB_REPOSITORY"), "token": token}
+            if PLAN.exists():
+                data["plan"] = json.loads(PLAN.read_text())
+        else:
+            data["guest"] = True
+            data["name"] = person["name"]
+        boxes[slot] = encrypt(data, person["password"])
+    if problems:
+        old = previous(env)
+        boxes = {slot: old[slot] for slot in problems if slot in old} | boxes
+    return boxes, problems
+
+
+def main():
+    boxes, problems = build(os.environ)
+    for slot in sorted(boxes.keys() | problems.keys()):
+        print(f"::warning::Person {slot}: {problems[slot]}" if slot in problems else f"Person {slot}: aktuell")
+    if not boxes and not problems:
+        print("Noch keine Secrets hinterlegt: Die Seite zeigt Beispieldaten.")
+        return
+    if 1 not in boxes:
+        sys.exit("Für Person 1 gibt es keine Daten. Die bisherige Seite bleibt online.")
+    others = [{"slot": slot, "iv": box["iv"], "data": box["data"]} for slot, box in sorted(boxes.items()) if slot != 1]
+    OUT.write_text(json.dumps(boxes[1] | {"others": others}))
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a") as file:
+            file.write(f"problems={len(problems) or ''}\n")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      problems: ${{ steps.sync.outputs.problems }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -21,12 +23,28 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
       - run: node --test tests/stats.test.mjs
-      - run: python scripts/sync.py
+      - id: sync
+        run: python scripts/sync.py
         env:
           TZ: Europe/Zurich
           GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_API_KEY_CAMILLE }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           DASHBOARD_REFRESH_TOKEN: ${{ secrets.DASHBOARD_REFRESH_TOKEN }}
+          PERSON_2_NAME: ${{ secrets.PERSON_2_NAME }}
+          PERSON_2_GARMIN_KEY: ${{ secrets.PERSON_2_GARMIN_KEY }}
+          PERSON_2_PASSWORD: ${{ secrets.PERSON_2_PASSWORD }}
+          PERSON_3_NAME: ${{ secrets.PERSON_3_NAME }}
+          PERSON_3_GARMIN_KEY: ${{ secrets.PERSON_3_GARMIN_KEY }}
+          PERSON_3_PASSWORD: ${{ secrets.PERSON_3_PASSWORD }}
+          PERSON_4_NAME: ${{ secrets.PERSON_4_NAME }}
+          PERSON_4_GARMIN_KEY: ${{ secrets.PERSON_4_GARMIN_KEY }}
+          PERSON_4_PASSWORD: ${{ secrets.PERSON_4_PASSWORD }}
+          PERSON_5_NAME: ${{ secrets.PERSON_5_NAME }}
+          PERSON_5_GARMIN_KEY: ${{ secrets.PERSON_5_GARMIN_KEY }}
+          PERSON_5_PASSWORD: ${{ secrets.PERSON_5_PASSWORD }}
+          PERSON_6_NAME: ${{ secrets.PERSON_6_NAME }}
+          PERSON_6_GARMIN_KEY: ${{ secrets.PERSON_6_GARMIN_KEY }}
+          PERSON_6_PASSWORD: ${{ secrets.PERSON_6_PASSWORD }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
@@ -42,3 +60,6 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v5
+      # Erst nach dem Veröffentlichen rot werden, damit GitHub eine E-Mail schickt.
+      - if: needs.build.outputs.problems != ''
+        run: echo "::error::Nicht alle Personen konnten aktualisiert werden, siehe Warnungen." && exit 1
