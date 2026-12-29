@@ -37,8 +37,9 @@ export function dictation(Speech, ui, wait = 8000) {
       let state = await Speech.available(want);
       if (state === 'downloadable' || state === 'downloading') {
         if (wanted) ui.say('Dein Browser lädt einmalig das deutsche Sprachpaket …');
-        const limit = new Promise(done => setTimeout(done, 90000, false));
-        state = await Promise.race([Speech.install(want), limit]) ? 'available' : '';
+        let clock;
+        const limit = new Promise(done => { clock = setTimeout(done, 90000, false); });
+        try { state = await Promise.race([Speech.install(want), limit]) ? 'available' : ''; } finally { clearTimeout(clock); }
       }
       return state === 'available';
     } catch { return false; }
