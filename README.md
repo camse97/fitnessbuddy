@@ -17,6 +17,8 @@ und Startkoordinaten der Aktivitäten werden nicht übernommen.
    - `DASHBOARD_PASSWORD`: eigenes Passwort, mindestens 16 Zeichen. Die
      verschlüsselte Datei ist öffentlich abrufbar, ein langes zufälliges
      Passwort ist deshalb der eigentliche Schutz.
+   - `DASHBOARD_REFRESH_TOKEN` (optional, für den Knopf „Jetzt aktualisieren“): ein
+     Fine-grained Token nur für dieses Repository mit „Actions: Read and write“
 4. **Actions > Dashboard aktualisieren > Run workflow** starten.
 
 Der Garmin-Schlüssel läuft nach spätestens einem Jahr ab. Dann einen neuen

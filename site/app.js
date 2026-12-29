@@ -1,5 +1,5 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, monday, mean, sport, bike, rhythm, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
+import { iso, day, addDays, monday, mean, sport, rhythm, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -7,7 +7,7 @@ const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: '
 const long = d => day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const hm = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 const today = () => iso(new Date());
-let data, fit, days = 91, weekStart, shown = 30, only = null;
+let data, fit, days = 91, unlocked = null, weekStart, shown = 30, only = null;
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -46,7 +46,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
   let at = null, geo;
   g.draw = () => {
     const W = g.clientWidth, H = g.clientHeight; if (!W) return;
-    const L = 40, R = 12, T = 10, B = 26, lo = ticks[0], hi = ticks.at(-1), n = x.length, slot = (W - L - R) / n;
+    const L = Math.max(40, 8 + 7.5 * Math.max(...ticks.map(t => nf(t, tickDigits).length))), R = 12, T = 10, B = 26, lo = ticks[0], hi = ticks.at(-1), n = x.length, slot = (W - L - R) / n;
     const px = i => L + slot * (i + .5), py = v => T + (hi - v) / (hi - lo) * (H - T - B);
     geo = { L, slot, n, px };
     g.replaceChildren();
@@ -114,6 +114,28 @@ function table(head, rows) {
 }
 
 // ---------- Ansichten ----------
+function todayBox() {
+  const r = data.days.find(x => x.d === today()) || {};
+  const tile = (name, value, share, text) => el('li', {}, el('b', { textContent: name }), el('strong', { textContent: value }),
+    share == null ? null : el('span', { className: 'steps' }, Object.assign(el('i', { className: 'on' }), { style: `flex:0 0 ${Math.min(100, share * 100)}%` })), el('span', { textContent: text }));
+  return el('section', { className: 'wide' }, el('h2', { textContent: 'Heute bisher' }), el('ul', { className: 'rhythm two' },
+    tile('Schritte', nf(r.steps), r.steps != null && r.goal ? r.steps / r.goal : null, r.steps == null ? 'Heute noch nicht synchronisiert' : r.goal ? `von ${nf(r.goal)} als Tagesziel` : 'seit Mitternacht'),
+    tile('Kalorienverbrauch', r.kcal == null ? '–' : `${nf(r.kcal)} kcal`, r.kcal ? (r.active || 0) / r.kcal : null, r.kcal == null ? 'Heute noch nicht synchronisiert' : `davon ${nf(r.active)} kcal durch Bewegung`)));
+}
+// Über drei Monate hinaus wären Tagesbalken zu schmal: dann ein Balken je Woche mit Tagesschnitt.
+function dailyCharts() {
+  const weekly = days > 91, by = new Map(data.days.map(r => [r.d, r]));
+  const x = weekly ? weeks([], from(), today()).map(r => r.w) : range(from(), today());
+  const value = key => x.map(d => weekly ? mean(range(d, addDays(d, 6)).filter(k => k < today()).map(k => by.get(k)?.[key])) : by.get(d)?.[key] ?? null);
+  const full = key => mean(range(from(), addDays(today(), -1)).map(d => by.get(d)?.[key]));
+  const base = { x, bars: true, label: weekly ? d => 'ab ' + short(d) : short }, per = weekly ? 'Tagesschnitt je Woche. ' : '';
+  const kcal = value('kcal'), active = value('active');
+  return [
+    chart({ ...base, title: 'Schritte pro Tag', note: `${per}Im Schnitt ${nf(full('steps'))} Schritte, ohne heute.`, series: [{ name: 'Schritte', color: COLORS[0], vals: value('steps') }] }),
+    chart({ ...base, title: 'Kalorienverbrauch pro Tag', note: `${per}Im Schnitt ${nf(full('kcal'))} kcal, davon ${nf(full('active'))} durch Bewegung.`, unit: ' kcal',
+      series: [{ name: 'Ruheverbrauch', color: COLORS[0], vals: kcal.map((k, i) => k == null ? null : k - (active[i] || 0)) }, { name: 'Bewegung', color: COLORS[1], vals: active }] }),
+  ];
+}
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
 const stack = (rows, keys) => keys.map((k, i) => ({ name: k, color: COLORS[i], vals: rows.map(r => r[k]) })).filter(s => s.vals.some(v => v > 0));
 function rhythmBox() {
@@ -134,7 +156,7 @@ const from = () => addDays(today(), 1 - days);
 const views = {
   heute() {
     const f = fit.filter(r => r.d >= from()), w = weeks(data.activities, from(), today()), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
-    const out = [rhythmBox()];
+    const out = [];
     if (f.length) {
       const a = f[0].fit, b = f.at(-1).fit, diff = b - a;
       const form = f.at(-1).form;
@@ -150,11 +172,9 @@ const views = {
     const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
     out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche, nur Rad und Joggen. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
       series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
-    const rides = data.activities.filter(a => ['Mountainbike', 'Gravel'].includes(bike(a)) && a.elev > 0 && a.dur > 1800 && a.start.slice(0, 10) >= from()).sort((a, b) => a.start < b.start ? -1 : 1);
-    out.push(chart({ title: 'Höhenmeter pro Fahrstunde', note: 'Je Ausfahrt ab 30 Minuten. Der Wert hängt stark von der Strecke ab, vergleiche also ähnliche Touren.', x: rides.map(a => a.start.slice(0, 10)), zero: true, unit: ' m/h',
-      series: ['Mountainbike', 'Gravel'].map((name, i) => ({ name, color: COLORS[i], dots: true, vals: rides.map(a => bike(a) === name ? a.elev / (a.dur / 3600) : null) })).filter(s => s.vals.some(v => v != null)) }));
+    out.push(...dailyCharts());
     const v = data.vo2.filter(r => r.v != null && r.d >= from());
-    out.push(chart({ wide: true, title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.' + (v.length ? ` Letzte Messung am ${short(v.at(-1).d)}. Garmin aktualisiert den Wert nur nach passenden Einheiten.` : ''), x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
+    out.push(chart({ title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.' + (v.length ? ` Sie ändert sich nur nach passenden Einheiten, zuletzt am ${short(v.at(-1).d)}` : ''), x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
     return out;
   },
   erholung() {
@@ -202,6 +222,7 @@ function render() {
   $('ranges').hidden = name === 'plan';
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
   sizes.disconnect(); $('tip').hidden = true;
+  $('top').replaceChildren(...(name === 'heute' ? [rhythmBox(), todayBox()] : []));
   $('view').replaceChildren(...views[name]());
 }
 
@@ -215,7 +236,7 @@ function start(d) {
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
   const seen = [['Einheit', data.activities], ['Schlaf', data.sleep.filter(r => r.total)], ['Tageswerte', data.days.filter(r => r.rhr)]].map(([n, r]) => `${n} ${r.length ? short(last(r)) : 'keine'}`).join(', ');
   $('stamp').textContent = `Stand ${new Date(data.generated).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} (neueste Garmin-Daten: ${seen}). ` + (data.missing.length ? `Nicht abrufbar: ${data.missing.map(m => names[m]).join(', ')}. ` : '') + 'Zur Orientierung, kein medizinischer Rat.';
-  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = !!data.demo;
+  $('lock').hidden = true; $('main').hidden = $('foot').hidden = false; $('logout').hidden = $('sync').hidden = !!data.demo;
   render();
 }
 
@@ -246,8 +267,41 @@ function lock(box) {
     catch { $('lockmsg').textContent = 'Das Passwort stimmt nicht.'; $('pw').select(); return; }
     $('pw').value = ''; $('lockmsg').textContent = '';
     if ($('keep').checked) await store('readwrite', s => s.put(key, 'key')).catch(() => {});
-    start(plain);
+    unlocked = { key, iv: box.iv }; start(plain);
   };
+}
+
+// ---------- Aktualisieren auf Knopfdruck ----------
+const pause = ms => new Promise(ok => setTimeout(ok, ms));
+async function refresh() {
+  const say = (...parts) => $('syncmsg').replaceChildren(...parts), link = (href, textContent) => el('a', { href, textContent, target: '_blank', rel: 'noopener' });
+  const r = data.refresh;
+  if (!r) return say('Der Knopf ist noch nicht eingerichtet. Bis dahin geht es über ', link('https://github.com/camse97/fitnessbuddy/actions/workflows/dashboard.yml', '„Run workflow“ bei GitHub'), '.');
+  const api = (path, init = {}) => fetch(`https://api.github.com/repos/${r.repo}/actions/${path}`, { ...init, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${r.token}` } });
+  const runs = `https://github.com/${r.repo}/actions`;
+  $('refresh').disabled = true;
+  try {
+    say('Garmin wird abgefragt, das dauert etwa eine Minute …');
+    const began = Date.now();
+    const res = await api('workflows/dashboard.yml/dispatches', { method: 'POST', body: '{"ref":"main"}' });
+    if (res.status === 401 || res.status === 403 || res.status === 404) return say('GitHub lehnt den Zugang ab, vermutlich ist der Schlüssel für diesen Knopf abgelaufen.');
+    if (!res.ok) return say(`GitHub konnte nicht starten (Fehler ${res.status}).`);
+    while (Date.now() - began < 5 * 60e3) {
+      await pause(6000);
+      const next = await fetch(`data.enc.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+      const box = next?.ok ? await next.json().catch(() => null) : null;
+      if (box && box.iv !== unlocked.iv) {
+        let plain;
+        try { plain = await open(unlocked.key, box); } catch { return say('Das Passwort wurde geändert. Lade die Seite neu.'); }
+        unlocked.iv = box.iv; start(plain); return say('Aktualisiert.');
+      }
+      const list = await api('workflows/dashboard.yml/runs?event=workflow_dispatch&per_page=1').then(x => x.ok ? x.json() : null).catch(() => null);
+      const run = list?.workflow_runs?.[0];
+      if (run && Date.parse(run.created_at) > began - 60e3 && run.status === 'completed' && run.conclusion !== 'success') return say('Die Aktualisierung ist fehlgeschlagen. ', link(run.html_url, 'Protokoll ansehen'));
+    }
+    say('Das dauert länger als üblich. ', link(runs, 'Stand bei GitHub ansehen'));
+  } catch { say('Keine Verbindung zu GitHub. Versuch es später noch einmal.'); }
+  finally { $('refresh').disabled = false; }
 }
 
 async function boot() {
@@ -259,12 +313,14 @@ async function boot() {
   if (!res.ok) { $('state').textContent = `Die Daten konnten nicht geladen werden (Fehler ${res.status}).`; return; }
   const box = await res.json();
   const key = await store('readonly', s => s.get('key')).catch(() => null);
-  if (key) try { return start(await open(key, box)); } catch { /* Passwort wurde geändert */ }
+  if (key) try { const plain = await open(key, box); unlocked = { key, iv: box.iv }; return start(plain); } catch { /* Passwort wurde geändert */ }
   lock(box);
 }
 
 $('lanes').replaceChildren(...[0, 1, 2, 3, 4, 5].map(i => svg('path', { d: `M-20,${400 - i * 34}H820A${310 - i * 34},${310 - i * 34} 0 0 0 820,${-220 + i * 34}` })));
-document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; render(); });
+document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; try { localStorage.fitnessbudyDays = days; } catch { /* privat */ } render(); });
+try { if ([42, 91, 182, 365].includes(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays; } catch { /* privat */ }
+$('refresh').onclick = refresh;
 $('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', render);
 render();

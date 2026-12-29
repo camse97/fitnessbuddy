@@ -24,6 +24,7 @@
   <div class="lead">
     <h1 id="title">Fitnessbudy</h1>
     <p id="state">Daten werden geladen …</p>
+    <div id="sync" hidden><button id="refresh">Jetzt aktualisieren</button> <span id="syncmsg" role="status"></span></div>
     <dl id="signals"></dl>
   </div>
 </header>
@@ -35,10 +36,12 @@
   <p id="lockmsg" role="alert"></p>
 </form>
 <main id="main" hidden>
+  <div id="top" class="grid"></div>
   <div id="ranges" role="group" aria-label="Zeitraum">
+    <span>Zeitraum</span>
     <button data-days="42">6 Wochen</button><button data-days="91">3 Monate</button><button data-days="182">6 Monate</button><button data-days="365">1 Jahr</button>
   </div>
-  <div id="view"></div>
+  <div id="view" class="grid"></div>
 </main>
 <footer id="foot" hidden><span id="stamp"></span> <button id="logout" hidden>Abmelden</button></footer>
 <div id="tip" hidden></div>

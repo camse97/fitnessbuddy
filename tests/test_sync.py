@@ -42,7 +42,11 @@ class FakeClient:
         ]
 
     def get_daily_summaries(self, a, b):
-        return {"data": [{"calendarDate": "2026-12-28", "heartRate": {"restingValue": 48}}]}
+        if not a <= dt.date(2026, 12, 28) <= b:
+            return {"data": []}
+        return {"data": [{"calendarDate": "2026-12-28", "heartRate": {"restingValue": 48},
+                          "movement": {"steps": {"value": 8200, "goal": 9000}},
+                          "calories": {"burnedTotal": 2500, "burnedActive": 600}}]}
 
     def get_daily_sleep_summaries(self, a, b):
         self.sleep_windows.append((a, b))
@@ -53,6 +57,8 @@ class FakeClient:
         raise HttpError(404)
 
     def get_daily_vo2_max(self, a, b):
+        if not a <= dt.date(2026, 12, 28) <= b:
+            return None
         return [{"generic": {"calendarDate": "2026-12-28", "vo2MaxPreciseValue": 51.3}}, {"generic": None}]
 
 
@@ -64,6 +70,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(data["activities"][0]["z"], [0, 3000, 0, 0, 0])
         self.assertEqual(data["missing"], ["hrv"])
         self.assertEqual(data["days"][0]["rhr"], 48)
+        self.assertEqual([data["days"][0][k] for k in ("steps", "goal", "kcal", "active")], [8200, 9000, 2500, 600])
         self.assertEqual(data["sleep"][-1]["score"], 81)
         self.assertEqual(data["vo2"], [{"d": "2026-12-28", "v": 51.3}])
         self.assertTrue(all((b - a).days <= 30 for a, b in client.sleep_windows))

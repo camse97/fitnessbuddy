@@ -5,6 +5,7 @@ export function demoData() {
   const about = (m, d) => m + (rnd() + rnd() + rnd() - 1.5) * d;
   const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
   const out = { demo: true, generated: new Date().toISOString(), missing: [], activities: [], days: [], sleep: [], hrv: [], vo2: [] };
+  const moved = (load, part) => { const active = Math.round((380 + load * 5.5) * part * about(1, .3)); return { steps: Math.round(about(8300, 5200) * part), goal: 9000, active, kcal: Math.round(1780 * part) + active }; };
   const now = new Date();
   // [Typ, Name, Minuten, km/h, Belastung pro Minute, Zonenanteile, Höhenmeter pro Stunde]
   const gym = ['strength_training', 'Krafttraining', 62, 0, 0.6, [.75, .22, .03, 0, 0], 0];
@@ -28,7 +29,7 @@ export function demoData() {
     }
     const strain = atl / ctl - 1;
     out.hrv.push({ d, avg: Math.round(about(62 + 5 * p - 13 * strain, 8)), low: 55, high: 72 });
-    out.days.push({ d, rhr: Math.round(about(52 - 4 * p + 5 * strain, 3)), stress: Math.round(about(30, 14)), bb: Math.round(about(80, 22)) });
+    out.days.push({ d, rhr: Math.round(about(52 - 4 * p + 5 * strain, 3)), stress: Math.round(about(30, 14)), bb: Math.round(about(80, 22)), ...moved(load, i ? 1 : .7) });
     const total = about(7.3, 1.5) * 3600;
     out.sleep.push({ d, total, deep: total * .19, rem: total * .22, light: total * .59, score: Math.round(Math.min(96, about(77, 22))) });
     if (i % 5 === 0) out.vo2.push({ d, v: 48 + 4 * p + about(0, .4) });

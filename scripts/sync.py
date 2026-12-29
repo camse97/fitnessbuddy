@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.enc.json"
 PLAN = ROOT / "plan.json"
-HISTORY_DAYS = 365
+HISTORY_DAYS = 365 + 60  # 60 Tage Vorlauf, damit die Fitnesskurve über ein ganzes Jahr stimmt
 PAGE = 99
 ITERATIONS = 600_000
 MIN_PASSWORD = 16
@@ -62,6 +62,10 @@ def day(d):
         "rhr": dig(d, "heartRate", "restingValue"),
         "stress": dig(d, "stress", "avgLevel"),
         "bb": dig(d, "bodyBattery", "maxValue"),
+        "steps": dig(d, "movement", "steps", "value"),
+        "goal": dig(d, "movement", "steps", "goal"),
+        "kcal": dig(d, "calories", "burnedTotal"),
+        "active": dig(d, "calories", "burnedActive"),
     }
 
 
@@ -209,6 +213,9 @@ def main():
         sys.exit(f"Garmin-Abruf fehlgeschlagen ({status or type(exc).__name__}).{hint}")
 
     data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    # Darf nur diesen Ablauf starten und wird erst nach der Passworteingabe lesbar.
+    if token := os.environ.get("DASHBOARD_REFRESH_TOKEN", "").strip():
+        data["refresh"] = {"repo": os.environ.get("GITHUB_REPOSITORY"), "token": token}
     if PLAN.exists():
         data["plan"] = json.loads(PLAN.read_text())
     OUT.write_text(json.dumps(encrypt(data, password)))
