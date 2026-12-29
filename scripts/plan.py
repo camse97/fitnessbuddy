@@ -13,6 +13,7 @@ DAILY_LIMIT = 6  # Aufrufe je Person und Tag, damit ein Fehler oder ein Gast kei
 TEXTS = ("sport", "goal", "races", "level", "health", "gear", "likes", "general")
 DATES = ("start", "seasonStart", "seasonEnd", "end")
 INTENSITIES = ["Erholung", "Locker", "Mittel", "Hart", "Kraft"]
+SPANS = {7: "pro Woche", 14: "in 2 Wochen", 30: "pro Monat", 365: "pro Jahr"}
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
 
@@ -76,13 +77,11 @@ def clean_report(raw):
 
 
 def clean_prefs(raw):
-    """Bis zu fünf Sportarten mit Ziel: `times` Einheiten in 7 oder 14 Tagen, 0 heisst ohne Ziel."""
+    """Bis zu fünf Sportarten mit Ziel: `times` Einheiten je Zeitraum aus SPANS, 0 heisst ohne Ziel."""
     sports = {}
     for row in raw.get("sports") or []:
         if name := text(row.get("sport"), 40):
-            sports.setdefault(name, {"sport": name, "times": number(row.get("times"), 0, 14) or 0, "days": 14 if row.get("days") == 14 else 7})
-    if not sports:
-        raise PlanError("Es ist keine Sportart ausgewählt.")
+            sports.setdefault(name, {"sport": name, "times": number(row.get("times"), 0, 400) or 0, "days": row.get("days") if row.get("days") in SPANS else 7})
     return {"sports": list(sports.values())[:5]}
 
 
@@ -269,7 +268,7 @@ def question(state, data, today):
         "angaben": {name: profile[key] for key, name in names.items() if profile.get(key)},
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
         "bevorzugte_sportarten": [
-            {"sportart": s["sport"], "wunsch": f"{s['times']}-mal in {s['days']} Tagen" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
+            {"sportart": s["sport"], "wunsch": f"{s['times']}-mal {SPANS[s['days']]}" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
         ],
         "garmin": summarize(data, today),
         "wochenberichte": [

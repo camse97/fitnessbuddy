@@ -78,15 +78,16 @@ class PlanTest(unittest.TestCase):
             self.assertNotIn("plan", state)
 
     def test_prefs_are_limited_and_do_not_trigger_a_plan(self):
-        state, rows = {}, [{"sport": f"S{i}", "times": 99, "days": 14} for i in range(7)] + [{"sport": "", "times": 1}]
+        state, rows = {}, [{"sport": f"S{i}", "times": 999, "days": 365} for i in range(7)] + [{"sport": "", "times": 1}]
         self.assertTrue(plan.apply_update(state, {"at": 9, "prefs": {"sports": rows}}))
-        self.assertEqual(state["prefs"]["sports"][0], {"sport": "S0", "times": 14, "days": 14})
+        self.assertEqual(state["prefs"]["sports"][0], {"sport": "S0", "times": 400, "days": 365})
         self.assertEqual(len(state["prefs"]["sports"]), 5)
         self.assertFalse(plan.due(state, TODAY))
         self.assertTrue(plan.apply_update(state, {"at": 8, "profile": PROFILE}))  # andere Art, eigene Reihenfolge
         self.assertIn("S0", plan.question(state, DATA, TODAY))
-        with self.assertRaises(plan.PlanError):
-            plan.apply_update(state, {"at": 10, "prefs": {"sports": []}})
+        self.assertIn("400-mal pro Jahr", plan.question(state, DATA, TODAY))
+        self.assertTrue(plan.apply_update(state, {"at": 10, "prefs": {"sports": []}}))  # alle entfernt
+        self.assertEqual(state["prefs"]["sports"], [])
 
     def test_daily_limit_and_missing_key(self):
         state = fresh()

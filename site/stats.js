@@ -7,7 +7,7 @@ export const monday = s => addDays(s, -((day(s).getDay() + 6) % 7));
 export const mean = a => { const b = a.filter(v => v != null); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
 
 // Ausgangswerte für Platz 1, bis dort eigene Ziele gespeichert sind: `times` Einheiten in `days` Tagen.
-// 7 heisst Kalenderwoche ab Montag, 14 ein gleitendes Fenster bis heute.
+// 7 heisst Kalenderwoche ab Montag, 14 ein gleitendes Fenster bis heute, 30 Kalendermonat, 365 Kalenderjahr.
 export const RHYTHM = [
   { sport: BIKE, times: 3, days: 7 },
   { sport: 'Gym', times: 3, days: 7 },
@@ -33,9 +33,9 @@ export function ownRhythm(activities, today) {
 export function rhythm(activities, today, goals = RHYTHM) {
   return goals.map(goal => {
     const dates = sessions(activities, goal.sport);
-    const start = goal.days === 7 ? monday(today) : addDays(today, 1 - goal.days);
+    const start = { 7: monday(today), 14: addDays(today, -13), 30: today.slice(0, 8) + '01', 365: today.slice(0, 5) + '01-01' }[goal.days];
     const done = dates.filter(d => d >= start && d <= today).length;
-    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: lastWeeks(dates, today) / 56 * goal.days };
+    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: goal.days === 365 ? dates.filter(d => d > addDays(today, -365)).length : lastWeeks(dates, today) / 56 * goal.days };
   });
 }
 

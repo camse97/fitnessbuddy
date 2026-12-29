@@ -25,6 +25,8 @@ test('Rhythmus', () => {
   assert.equal(r['Rad allgemein'].done, 1); assert.equal(r['Rad allgemein'].open, 2); assert.equal(r['Rad allgemein'].average, 1 / 8);
   assert.equal(r.Joggen.done, 1); assert.equal(r.Padel.done, 0); assert.equal(r.Padel.last, '2026-12-15'); assert.equal(r.Gym.last, null);
   assert.equal(rhythm(list, T, [{ sport: 'Gravel', times: 1, days: 7 }])[0].open, 0);
+  const long = rhythm([...list, at('hiking', '2026-01-01'), at('hiking', '2025-12-31'), at('hiking', '2026-11-30'), at('hiking', '2026-12-01')], T, [{ sport: 'Wandern', times: 12, days: 365 }, { sport: 'Wandern', times: 2, days: 30 }]);
+  assert.deepEqual(long.map(x => [x.done, x.open]), [[3, 9], [1, 1]]); assert.equal(long[0].average, 4);
 });
 test('gleichmässige Belastung ergibt Form null', () => {
   const list = Array.from({ length: 100 }, (_, i) => run(addDays(T, -i)));

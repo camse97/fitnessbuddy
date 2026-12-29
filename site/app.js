@@ -145,7 +145,7 @@ function reportHint() {
   return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Wochenbericht fehlt noch. ', el('a', { href: '#plan', textContent: 'Bericht ausfüllen' })));
 }
 // ---------- Bevorzugte Sportarten und Ziele ----------
-let editing = null, pending = null, saved = ''; // pending: gewählt, aber noch nicht im veröffentlichten Stand
+let editing = null, pending = null, undo = null, saved = ''; // pending: gewählt, aber noch nicht im veröffentlichten Stand
 const banner = name => { document.documentElement.dataset.banner = name; };
 const goals = () => data.training?.prefs?.sports ?? (data.guest ? ownRhythm(data.activities, today()) : RHYTHM);
 // Auswahl mit Suche: `counts` stellt Sportarten mit Einheiten voran, `taken` lässt sich nicht erneut wählen.
@@ -177,43 +177,48 @@ function pickSport({ value, counts = {}, taken = [], pick }) {
 const countSports = list => { const n = {}; for (const a of list) for (const k of chain(kind(a))) if (k !== OTHER) n[k] = (n[k] || 0) + 1; return n; };
 const isNew = () => !!data.guest && !data.training?.prefs;
 function editButton() {
-  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'heute'; return; } editing = structuredClone(goals()); saved = ''; render(); } });
+  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'uebersicht'; return; } editing = structuredClone(goals()); saved = ''; undo = null; render(); } });
 }
 function savedNote() {
-  const status = el('span', { id: 'saved' }, el('span', { textContent: saved })); status.setAttribute('role', 'status');
+  const status = el('span', { id: 'saved' }, el('span', { className: 'note', textContent: saved })); status.setAttribute('role', 'status');
   if (pending && saved && !saved.startsWith('Gilt')) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
+  if (undo) status.prepend(el('span', { textContent: `${undo.name} entfernt. ` }), el('button', { textContent: 'Rückgängig', onclick: () => savePrefs(undo.sports) }), ' ');
   return status;
 }
-async function savePrefs(sports) {
-  pending = { sports }; editing = null; only = null;
+async function savePrefs(sports, back = null) {
+  pending = { sports }; editing = null; only = null; undo = back;
   data.training = { ...data.training, prefs: pending };
-  const say = message => { saved = message; const live = $('saved'); if (live) live.firstChild.textContent = message; };
-  render();
-  const mine = pending, ok = await send({ prefs: pending }, say, 'Gilt ab sofort. Wird für deine anderen Geräte gespeichert …');
+  const say = message => { saved = message; const live = $('saved'); if (live) live.querySelector('.note').textContent = message; };
+  const text = 'Gilt ab sofort. Wird für deine anderen Geräte gespeichert …', mine = pending;
+  saved = text; render();
+  await pause(1500); // mehrere schnelle Änderungen zusammen senden
+  if (pending !== mine) return;
+  const ok = await send({ prefs: mine }, say, text);
   if (pending && pending !== mine) return; // inzwischen erneut geändert
   if (ok) saved = 'Gespeichert.';
   render();
 }
+const removeSport = name => savePrefs(goals().filter(g => g.sport !== name), { name, sports: goals() });
+const SPANS = [[7, 'Woche'], [14, '2 Wochen'], [30, 'Monat'], [365, 'Jahr']];
 function prefsForm(first) {
-  const rows = editing, counts = countSports(data.activities), option = (value, textContent) => el('option', { value, textContent });
+  const rows = editing, counts = countSports(data.activities);
+  const button = (textContent, onclick, label) => { const b = el('button', { type: 'button', textContent, onclick }); if (label) b.setAttribute('aria-label', label); return b; };
   const list = rows.map((r, i) => {
-    const times = el('select', {}, option(0, 'ohne Ziel'), ...Array.from({ length: 10 }, (_, n) => option(n + 1, `${n + 1}×`))), per = el('select', {}, option(7, 'pro Woche'), option(14, 'in 2 Wochen'));
-    times.setAttribute('aria-label', 'Wie oft'); per.setAttribute('aria-label', 'Zeitraum');
-    times.value = r.times; per.value = r.days; per.disabled = !r.times;
-    times.onchange = () => { r.times = +times.value; per.disabled = !r.times; }; per.onchange = () => { r.days = +per.value; };
-    const sport = el('button', { type: 'button', className: 'choose', textContent: r.sport, onclick: () => pickSport({ value: r.sport, counts, taken: rows.filter(x => x !== r).map(x => x.sport), pick: name => { r.sport = name; render(); } }) });
-    const drop = el('button', { type: 'button', className: 'drop', textContent: '×', onclick: () => { rows.splice(i, 1); render(); } }); drop.setAttribute('aria-label', `${r.sport} entfernen`);
-    return el('div', { className: 'pref' }, sport, drop, times, per);
+    const times = el('input', { type: 'number', min: 0, max: 400, inputMode: 'numeric', value: r.times }), hint = el('small');
+    times.setAttribute('aria-label', `Ziel für ${r.sport}`);
+    const set = n => { r.times = Math.min(400, Math.max(0, Math.round(n) || 0)); hint.textContent = r.times ? '' : 'ohne Ziel'; };
+    const step = n => { set(r.times + n); times.value = r.times; };
+    times.oninput = () => set(+times.value); times.onblur = () => { times.value = r.times; }; set(r.times);
+    const spans = SPANS.map(([n, name]) => { const b = button(name, () => { r.days = n; spans.forEach(x => x.setAttribute('aria-pressed', x === b)); }); b.setAttribute('aria-pressed', r.days === n); return b; });
+    const span = el('div', { className: 'spans' }, ...spans); span.setAttribute('role', 'group'); span.setAttribute('aria-label', `Zeitraum für ${r.sport}`);
+    const drop = button('×', () => { rows.splice(i, 1); render(); }, `${r.sport} entfernen`); drop.className = 'drop';
+    return el('div', { className: 'pref' }, el('div', {}, el('strong', { textContent: r.sport }), hint), drop,
+      el('div', { className: 'count' }, button('−', () => step(-1), 'Weniger'), times, button('+', () => step(1), 'Mehr'), el('span', { textContent: 'mal pro' })), span);
   });
-  const error = el('p'); error.setAttribute('role', 'alert');
-  const form = el('form', { className: 'prefs' }, ...list,
-    rows.length < MAX_SPORTS ? el('button', { type: 'button', className: 'add', textContent: 'Sportart hinzufügen', onclick: () => pickSport({ counts, taken: rows.map(x => x.sport), pick: name => { rows.push({ sport: name, times: 1, days: 7 }); render(); } }) }) : null, error,
-    el('div', { className: 'weeknav' }, el('button', { className: 'send', textContent: 'Speichern' }), first ? null : el('button', { type: 'button', textContent: 'Abbrechen', onclick: () => { editing = null; render(); } })));
-  form.onsubmit = e => {
-    e.preventDefault();
-    if (!rows.length) { error.textContent = 'Wähle mindestens eine Sportart.'; return; }
-    savePrefs(rows.map(({ sport, times, days }) => ({ sport, times, days })));
-  };
+  const add = button('+ Sportart hinzufügen', () => pickSport({ counts, taken: rows.map(x => x.sport), pick: name => { rows.push({ sport: name, times: 1, days: 7 }); render(); } })); add.className = 'add';
+  const form = el('form', { className: 'prefs' }, ...list, rows.length < MAX_SPORTS ? add : null,
+    el('div', { className: 'weeknav' }, el('button', { className: 'send', textContent: 'Speichern' }), first ? null : button('Abbrechen', () => { editing = null; render(); })));
+  form.onsubmit = e => { e.preventDefault(); savePrefs(rows.map(({ sport, times, days }) => ({ sport, times, days }))); };
   return el('section', { className: 'wide' }, el('h2', { textContent: first ? 'Welche Sportarten machst du?' : 'Deine Sportarten und Ziele' }),
     el('p', { textContent: `Wähle bis zu ${MAX_SPORTS} Sportarten und wie oft du sie machen möchtest. Alles Übrige erscheint unter „Anderes“.${first && rows.length ? ' Der Vorschlag stammt aus deinen letzten 8 Wochen.' : ''}` }), form);
 }
@@ -221,24 +226,26 @@ function rhythmBox() {
   const first = isNew();
   if (first) editing ??= ownRhythm(data.activities, today());
   if (editing) return prefsForm(first);
-  const list = rhythm(data.activities, today(), goals().filter(g => g.times)), due = list.filter(r => r.open);
+  const list = rhythm(data.activities, today(), goals().filter(g => g.times)), soon = list.filter(r => r.days <= 14), due = soon.filter(r => r.open);
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+  const span = { 7: 'diese Woche', 14: 'letzte 14 Tage', 30: 'diesen Monat', 365: 'dieses Jahr' };
   const rows = list.map(r => {
-    const bar = el('span', { className: 'steps' }, ...Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' })));
+    const bar = el('span', { className: 'steps' }, ...(r.times > 12 ? [Object.assign(el('i', { className: 'on' }), { style: `flex:0 0 ${Math.min(100, r.done / r.times * 100)}%` })] : Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' }))));
+    if (r.times > 12) bar.classList.add('full');
     return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
-      el('span', { textContent: `${r.days === 7 ? 'diese Woche' : `letzte ${r.days} Tage`}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
-      el('small', { textContent: `Schnitt über 8 Wochen: ${nf(r.average, 1)}` }));
+      el('span', { textContent: `${span[r.days]}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
+      el('small', { textContent: r.days === 365 ? `Letzte 12 Monate: ${nf(r.average)}` : `Schnitt über 8 Wochen: ${nf(r.average, 1)}${r.days === 30 ? ' pro Monat' : ''}` }));
   });
   const free = goals().filter(g => !g.times).map(g => g.sport);
-  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : list.length ? 'Dein Rhythmus ist erfüllt' : 'Deine Sportarten' }),
-    el('p', { textContent: `Wochenziele zählen je Kalenderwoche, Zweiwochenziele über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.${free.length ? ` Ohne Ziel: ${free.join(', ')}.` : ''}` }), el('ul', { className: 'rhythm' }, ...rows),
+  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : soon.length ? 'Dein Rhythmus ist erfüllt' : 'Deine Sportarten' }),
+    el('p', { textContent: `Ziele zählen je Kalenderwoche, Monat oder Kalenderjahr, Zweiwochenziele über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.${free.length ? ` Ohne Ziel: ${free.join(', ')}.` : ''}` }), el('ul', { className: 'rhythm' }, ...rows),
     el('div', { className: 'weeknav' }, editButton(), savedNote()));
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
 const from = () => addDays(today(), 1 - days);
 const views = {
-  heute() {
+  uebersicht() {
     const f = fit.filter(r => r.d >= from()), mine = goals().map(g => g.sport), w = weeks(data.activities, from(), today(), mine), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
     const out = [];
     if (f.length) {
@@ -279,11 +286,11 @@ const views = {
     const inRange = data.activities.filter(a => a.start.slice(0, 10) >= from());
     const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || (only === OTHER ? bucket(a, mine) === OTHER : matches(a, only)))).sort((a, b) => a.start < b.start ? 1 : -1);
     const chip = (k, text = k ?? 'Alle') => { const b = el('button', { textContent: text, onclick: () => pick(only === k ? null : k) }); b.setAttribute('aria-pressed', only === k); return b; };
-    // Eine nur nachgeschlagene Sportart bekommt einen eigenen Knopf, der sie wieder entfernt.
-    const extra = only && !filters.includes(only) && !(mine.includes(BIKE) && BIKES.includes(only)) ? el('button', { textContent: `${only} ×`, onclick: () => pick(null) }) : null;
-    extra?.setAttribute('aria-pressed', true); extra?.setAttribute('aria-label', `Filter ${only} entfernen`);
-    const chips = el('div', { className: 'filters' }, el('div', { className: 'chips' }, ...filters.map(k => chip(k)), extra,
-      el('button', { className: 'choose', textContent: 'Weitere Sportart', onclick: () => pickSport({ value: only, counts: countSports(inRange), pick }) })));
+    // Das kleine × nimmt eine Sportart aus der eigenen Auswahl, bei einer nur gesuchten hebt es den Filter auf.
+    const removable = (k, onclick) => { const x = el('button', { className: 'x', textContent: '×', title: `${k} entfernen`, onclick }); x.setAttribute('aria-label', `${k} entfernen`); return el('span', { className: 'chip' }, chip(k), x); };
+    const extra = only && !filters.includes(only) && !(mine.includes(BIKE) && BIKES.includes(only)) ? removable(only, () => pick(null)) : null;
+    const chips = el('div', { className: 'filters' }, el('div', { className: 'chips' }, chip(null), ...mine.map(k => isNew() ? chip(k) : removable(k, () => removeSport(k))), chip(OTHER), extra,
+      el('button', { className: 'find', textContent: 'Sportart suchen', onclick: () => pickSport({ value: only, counts: countSports(inRange), pick }) })));
     // „Rad allgemein“ lässt sich nach Radart aufteilen.
     if (mine.includes(BIKE) && only && chain(only).includes(BIKE)) chips.append(el('div', { className: 'chips sub' }, el('span', { textContent: 'Radart' }), ...BIKES.slice(0, 3).filter(k => !mine.includes(k)).map(k => { const b = chip(k); b.onclick = () => pick(only === k ? BIKE : k); return b; })));
     const edit = editing && !isNew() ? prefsForm(false) : null;
@@ -300,13 +307,13 @@ const views = {
 };
 
 function render() {
-  const name = views[location.hash.slice(1)] ? location.hash.slice(1) : 'heute';
+  const name = views[location.hash.slice(1)] ? location.hash.slice(1) : 'uebersicht';
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (!data) return;
   $('ranges').hidden = name === 'plan';
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
   sizes.disconnect(); $('tip').hidden = true;
-  $('top').replaceChildren(...(name === 'heute' ? [reportHint(), rhythmBox(), todayBox()].filter(Boolean) : []));
+  $('top').replaceChildren(...(name === 'uebersicht' ? [reportHint(), rhythmBox(), todayBox()].filter(Boolean) : []));
   $('view').replaceChildren(...views[name]());
 }
 
@@ -418,6 +425,15 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
   return true;
 }
 
+// Der Browser behält Dateien einige Minuten. Ist eine neuere Version online, einmal neu laden.
+const version = new URL(import.meta.url).searchParams.get('v');
+async function newest() {
+  if (!version || editing || location.hash === '#plan' || document.querySelector('dialog')) return;
+  const now = await fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').catch(() => '');
+  try { if (now && now !== version && sessionStorage.version !== now) { sessionStorage.version = now; location.reload(); } } catch { /* privat */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) newest(); });
+
 async function boot() {
   if (document.documentElement.dataset.demo != null) return start(demoData());
   let res;
@@ -438,4 +454,5 @@ $('refresh').onclick = refresh;
 $('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', render);
 render();
+newest();
 boot();

@@ -69,6 +69,14 @@ jobs:
           git diff --cached --quiet && exit 0
           git -c user.name=Fitnessbudy -c user.email=noreply@github.com commit -qm "Stand der Trainingspläne"
           git push -q
+      # Version an alle Dateien hängen, damit nach einer Änderung niemand alte Dateien sieht.
+      - name: Version setzen
+        run: |
+          v=${GITHUB_SHA::8}
+          sed -i -E "s#(from '\./[a-z]+\.js)'#\1?v=$v'#" site/*.js
+          sed -i "s#\"style.css\"#\"style.css?v=$v\"#; s#\"app.js\"#\"app.js?v=$v\"#" site/index.html
+          printf %s "$v" > site/version.txt
+          grep -q "app.js?v=$v" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
