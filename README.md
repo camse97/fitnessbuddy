@@ -13,7 +13,7 @@ und Startkoordinaten der Aktivitäten werden nicht übernommen.
 1. **Settings > Pages > Source**: „GitHub Actions“ wählen.
 2. In [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken) einen Personal API Key erstellen.
 3. **Settings > Secrets and variables > Actions**: zwei Secrets anlegen.
-   - `GARMIN_PERSONAL_API_KEY`: der Schlüssel von Garmin
+   - `GARMIN_API_KEY_CAMILLE`: der Schlüssel von Garmin
    - `DASHBOARD_PASSWORD`: eigenes Passwort, mindestens 16 Zeichen. Die
      verschlüsselte Datei ist öffentlich abrufbar, ein langes zufälliges
      Passwort ist deshalb der eigentliche Schutz.

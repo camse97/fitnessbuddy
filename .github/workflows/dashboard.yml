@@ -23,7 +23,7 @@ jobs:
       - run: python scripts/sync.py
         env:
           TZ: Europe/Zurich
-          GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
+          GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_API_KEY_CAMILLE }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
       - uses: actions/upload-pages-artifact@v5
         with:
