@@ -1,5 +1,6 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, monday, mean, sport, rhythm, ownRhythm, RHYTHM, SPORTS, BIKES, loadOf, fitness, weeks, advice, range } from './stats.js';
+import { iso, day, addDays, mean, sport, rhythm, ownRhythm, RHYTHM, SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
+import { planView } from './plan.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -7,7 +8,7 @@ const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: '
 const long = d => day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const hm = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 const today = () => iso(new Date());
-let data, fit, days = 91, unlocked = null, weekStart, shown = 30, only = null;
+let data, fit, days = 91, unlocked = null, shown = 30, only = null;
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -138,6 +139,10 @@ function dailyCharts() {
 }
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
 const stack = (rows, keys) => keys.map((k, i) => ({ name: k, color: COLORS[i], vals: rows.map(r => r[k]) })).filter(s => s.vals.some(v => v > 0));
+function reportHint() {
+  const week = reportWeek(data.training, today());
+  return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Wochenbericht fehlt noch. ', el('a', { href: '#plan', textContent: 'Bericht ausfüllen' })));
+}
 function rhythmBox() {
   const goals = data.guest ? ownRhythm(data.activities, today()) : RHYTHM, list = rhythm(data.activities, today(), goals), due = list.filter(r => r.open);
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
@@ -201,20 +206,7 @@ const views = {
     if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
     return [box];
   },
-  plan() {
-    weekStart ??= monday(today());
-    const plan = data.plan?.sessions || [], end = addDays(weekStart, 6);
-    const go = n => { const b = el('button', { textContent: n < 0 ? 'Vorherige' : n > 0 ? 'Nächste' : 'Diese Woche' }); b.onclick = () => { weekStart = n ? addDays(weekStart, n) : monday(today()); render(); }; return b; };
-    const grid = el('div', { className: 'week' }, ...range(weekStart, end).map(d => {
-      const box = el('div', { className: 'day' + (d === today() ? ' today' : '') }, el('b', { textContent: day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric' }) }));
-      for (const p of plan.filter(p => p.date === d)) box.append(el('p', { textContent: `Geplant: ${p.title}${p.minutes ? `, ${p.minutes} min` : ''}` }));
-      for (const a of data.activities.filter(a => a.start.slice(0, 10) === d)) box.append(el('p', { textContent: `✓ ${a.name || 'Aktivität'}, ${Math.round((a.dur || 0) / 60)} min` }));
-      return box;
-    }));
-    return [el('section', { className: 'wide' }, el('h2', { textContent: `Woche vom ${short(weekStart)} bis ${short(end)}` }),
-      el('p', { textContent: plan.length ? 'Geplante Einheiten und was du tatsächlich trainiert hast.' : 'Noch ist kein Trainingsplan hinterlegt. Bis dahin siehst du hier deine absolvierten Einheiten.' }),
-      el('div', { className: 'weeknav' }, go(-7), go(0), go(7)), grid)];
-  },
+  plan: () => planView({ data, el, render, send }),
 };
 
 function render() {
@@ -224,7 +216,7 @@ function render() {
   $('ranges').hidden = name === 'plan';
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
   sizes.disconnect(); $('tip').hidden = true;
-  $('top').replaceChildren(...(name === 'heute' ? [rhythmBox(), todayBox()].filter(Boolean) : []));
+  $('top').replaceChildren(...(name === 'heute' ? [reportHint(), rhythmBox(), todayBox()].filter(Boolean) : []));
   $('view').replaceChildren(...views[name]());
 }
 
@@ -246,13 +238,13 @@ function start(d) {
 const raw = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function derive(pw, box) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: raw(box.salt), iterations: box.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: raw(box.salt), iterations: box.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 const open = async (key, box) => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(box.iv) }, key, raw(box.data))));
 // Die Datei enthält einen Block je Person. Ein Passwort öffnet nur den eigenen.
 async function unlock(key, file) {
   for (const box of [file, ...(file.others || [])]) {
-    try { const plain = await open(key, box); unlocked = { key, iv: box.iv }; return plain; } catch { /* Block einer anderen Person */ }
+    try { const plain = await open(key, box); unlocked = { key, file: file.iv }; return plain; } catch { /* Block einer anderen Person */ }
   }
   return null;
 }
@@ -281,36 +273,56 @@ function lock(box) {
 
 // ---------- Aktualisieren auf Knopfdruck ----------
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
-async function refresh() {
-  const say = (...parts) => $('syncmsg').replaceChildren(...parts), link = (href, textContent) => el('a', { href, textContent, target: '_blank', rel: 'noopener' });
+const link = (href, textContent) => el('a', { href, textContent, target: '_blank', rel: 'noopener' });
+// Startet den Ablauf bei GitHub und wartet, bis ein Stand online ist, der `arrived` erfüllt.
+async function run(say, inputs, arrived, minutes) {
   const r = data.refresh;
-  if (!r) return say('Der Knopf ist noch nicht eingerichtet. Bis dahin geht es über ', link('https://github.com/camse97/fitnessbuddy/actions/workflows/dashboard.yml', '„Run workflow“ bei GitHub'), '.');
   const api = (path, init = {}) => fetch(`https://api.github.com/repos/${r.repo}/actions/${path}`, { ...init, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${r.token}` } });
-  const runs = `https://github.com/${r.repo}/actions`;
-  $('refresh').disabled = true;
   try {
-    say('Garmin wird abgefragt, das dauert etwa eine Minute …');
     const began = Date.now();
     let failed = 0; // Der neue Stand kann etwas nach dem Ablauf eintreffen
-    const res = await api('workflows/dashboard.yml/dispatches', { method: 'POST', body: '{"ref":"main"}' });
+    const res = await api('workflows/dashboard.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) });
     if (res.status === 401 || res.status === 403 || res.status === 404) return say('GitHub lehnt den Zugang ab, vermutlich ist der Schlüssel für diesen Knopf abgelaufen.');
     if (!res.ok) return say(`GitHub konnte nicht starten (Fehler ${res.status}).`);
-    while (Date.now() - began < 5 * 60e3) {
+    while (Date.now() - began < minutes * 60e3) {
       await pause(6000);
       const next = await fetch(`data.enc.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
       const box = next?.ok ? await next.json().catch(() => null) : null;
-      if (box && box.iv !== unlocked.iv) {
+      if (box && box.iv !== unlocked.file) {
         const plain = await unlock(unlocked.key, box);
         if (!plain) return say('Das Passwort wurde geändert. Lade die Seite neu.');
-        start(plain); return say('Aktualisiert.');
+        if (arrived(plain)) return plain;
       }
       const list = await api('workflows/dashboard.yml/runs?event=workflow_dispatch&per_page=1').then(x => x.ok ? x.json() : null).catch(() => null);
-      const run = list?.workflow_runs?.[0];
-      if (run && Date.parse(run.created_at) > began - 60e3 && run.status === 'completed' && run.conclusion !== 'success' && ++failed > 2) return say('Die Aktualisierung ist fehlgeschlagen. ', link(run.html_url, 'Protokoll ansehen'));
+      const last = list?.workflow_runs?.[0];
+      if (last && Date.parse(last.created_at) > began - 60e3 && last.status === 'completed' && last.conclusion !== 'success' && ++failed > 2) return say('Die Aktualisierung ist fehlgeschlagen. ', link(last.html_url, 'Protokoll ansehen'));
     }
-    say('Das dauert länger als üblich. ', link(runs, 'Stand bei GitHub ansehen'));
+    say('Das dauert länger als üblich. ', link(`https://github.com/${r.repo}/actions`, 'Stand bei GitHub ansehen'));
   } catch { say('Keine Verbindung zu GitHub. Versuch es später noch einmal.'); }
-  finally { $('refresh').disabled = false; }
+}
+async function refresh() {
+  const say = (...parts) => $('syncmsg').replaceChildren(...parts);
+  if (!data.refresh) return say('Der Knopf ist noch nicht eingerichtet. Bis dahin geht es über ', link('https://github.com/camse97/fitnessbuddy/actions/workflows/dashboard.yml', '„Run workflow“ bei GitHub'), '.');
+  $('refresh').disabled = true;
+  say('Garmin wird abgefragt, das dauert etwa eine Minute …');
+  const plain = await run(say, {}, () => true, 5);
+  if (plain) { start(plain); say('Aktualisiert.'); }
+  $('refresh').disabled = false;
+}
+// Schickt Angaben oder Bericht an den Ablauf, verschlüsselt mit dem eigenen Schlüssel.
+async function send(payload, say) {
+  if (data.demo) return say('Das sind Beispieldaten. Melde dich an, um einen Plan zu erstellen.');
+  if (!data.refresh) return say('Zum Speichern fehlt noch der Zugang für den Knopf „Jetzt aktualisieren“.');
+  const at = Math.max(Date.now(), (data.training?.at || 0) + 1), iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, unlocked.key, new TextEncoder().encode(JSON.stringify({ at, ...payload }))));
+  const b64 = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+  const update = `${b64(iv)}.${b64(sealed)}`;
+  if (update.length > 60000) return say('Der Text ist zu lang. Kürze ihn etwas.');
+  say('Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …');
+  const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.at || 0) >= at, 12);
+  if (!plain) return false;
+  start(plain);
+  return true;
 }
 
 async function boot() {
@@ -322,7 +334,7 @@ async function boot() {
   if (!res.ok) { $('state').textContent = `Die Daten konnten nicht geladen werden (Fehler ${res.status}).`; return; }
   const box = await res.json();
   const key = await store('readonly', s => s.get('key')).catch(() => null);
-  const plain = key && await unlock(key, box); // null, wenn das Passwort geändert wurde
+  const plain = key?.usages.includes('encrypt') && await unlock(key, box); // null, wenn das Passwort geändert wurde; ältere Schlüssel können nichts senden
   if (plain) return start(plain);
   lock(box);
 }

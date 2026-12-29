@@ -1,0 +1,138 @@
+import copy
+import datetime as dt
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import plan
+import sync
+
+TODAY = dt.date(2026, 12, 29)  # Dienstag
+PROFILE = {"sport": "Mountainbike", "goal": "Rennen", "start": "2026-12-01", "end": "2027-06-01", "minutes": [60, 90, 0, 60, 0, 240, 120], "build": "12"}
+DATA = {"activities": [{"start": f"2026-12-{d:02} 08:00:00", "type": "cycling", "name": "Geheimer Ort", "dur": 3600, "load": 50, "z": [0, 3600, 0, 0, 0]} for d in range(1, 29)],
+        "days": [{"d": "2026-12-28", "rhr": 48}], "hrv": [], "sleep": [{"d": "2026-12-28", "total": 27000, "score": 80}], "vo2": []}
+
+
+def answer(today=TODAY, minutes=60):
+    first = plan.monday(today)
+    weeks = [{"start": (first + dt.timedelta(weeks=i)).isoformat(), "focus": "x", "sessions": [
+        {"date": (first + dt.timedelta(weeks=i, days=5)).isoformat(), "sport": "Rad", "title": "Lang", "minutes": minutes, "intensity": "Locker", "details": "x"}]} for i in range(5)]
+    return {"summary": "", "assessment": "", "changes": "", "phases": [], "tips": [], "weeks": weeks}
+
+
+def fresh():
+    state = {}
+    plan.apply_update(state, {"at": 10, "profile": PROFILE})
+    return state
+
+
+class PlanTest(unittest.TestCase):
+    def test_update_is_checked_and_applied_once(self):
+        state = fresh()
+        self.assertEqual(state["profile"]["build"], 12)
+        self.assertFalse(plan.apply_update(state, {"at": 10, "profile": PROFILE | {"goal": "alt"}}))
+        self.assertEqual(state["profile"]["goal"], "Rennen")
+        for bad in ({"goal": ""}, {"end": "2026-01-01"}, {"start": "morgen"}, {"minutes": [0] * 7}):
+            with self.assertRaises(plan.PlanError):
+                plan.apply_update({}, {"at": 1, "profile": PROFILE | bad})
+
+    def test_replans_on_new_week_profile_or_late_report(self):
+        state = fresh()
+        self.assertFalse(plan.due({}, TODAY))
+        self.assertTrue(plan.due(state, TODAY))
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        self.assertFalse(plan.due(state, TODAY))
+        self.assertFalse(plan.due(state, dt.date(2027, 1, 3)))
+        self.assertTrue(plan.due(state, dt.date(2027, 1, 4)))
+        this_week = copy.deepcopy(state)
+        plan.apply_update(this_week, {"at": 20, "report": {"week": "2026-12-28", "feeling": 4}})
+        self.assertFalse(plan.due(this_week, dt.date(2027, 1, 3)))  # fliesst nachts ein
+        plan.apply_update(state, {"at": 20, "report": {"week": "2026-12-21", "feeling": 9}})
+        self.assertEqual(state["reports"][0]["feeling"], 5)
+        self.assertTrue(plan.due(state, TODAY))
+        plan.apply_update(this_week, {"at": 30, "profile": PROFILE})
+        self.assertTrue(plan.due(this_week, TODAY))
+
+    def test_invalid_plan_is_retried_with_reason_then_rejected(self):
+        asked = []
+
+        def ask(_, content):
+            asked.append(content)
+            return answer(minutes=999 if len(asked) == 1 else 60)
+
+        state = fresh()
+        plan.make(state, DATA, TODAY, "k", ask=ask)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Unplausible Dauer", asked[1])
+        for wrong in (lambda a: a["weeks"].pop(), lambda a: a["weeks"][0]["sessions"][0].update(minutes=250),
+                      lambda a: a["weeks"][0]["sessions"][0].update(date="2026-12-30"), lambda a: a["weeks"][0]["sessions"][0].update(date="2026-12-28")):
+            bad = answer()
+            wrong(bad)
+            state = fresh()
+            with self.assertRaises(plan.PlanError):
+                plan.make(state, DATA, TODAY, "k", ask=lambda *_, bad=bad: bad)
+            self.assertNotIn("plan", state)
+
+    def test_daily_limit_and_missing_key(self):
+        state = fresh()
+        with self.assertRaisesRegex(plan.PlanError, "Claude-Schlüssel"):
+            plan.make(state, DATA, TODAY, "")
+        state["calls"] = {"d": TODAY.isoformat(), "n": plan.DAILY_LIMIT}
+        with self.assertRaisesRegex(plan.PlanError, "Höchstzahl"):
+            plan.make(state, DATA, TODAY, "k", ask=lambda *_: self.fail("kein Aufruf erwartet"))
+
+    def test_new_week_keeps_past_sessions(self):
+        state = fresh()
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        later = dt.date(2027, 1, 4)
+        plan.make(state, DATA, later, "k", ask=lambda *_: answer(later))
+        self.assertEqual([s["date"] for s in state["past"]], ["2027-01-02"])
+        self.assertEqual(state["plan"]["from"], "2027-01-04")
+        self.assertEqual(state["since"], TODAY.isoformat())
+
+    def test_question_has_values_but_no_activity_names(self):
+        content = plan.question(fresh(), DATA, TODAY)
+        self.assertNotIn("Geheimer Ort", content)
+        q = json.loads(content)
+        self.assertEqual(q["verfuegbare_minuten"]["Samstag"], 240)
+        self.assertEqual(q["garmin"]["erholung_letzte_28_tage"], [{"datum": "2026-12-28", "ruhepuls": 48, "schlafwert": 80, "schlaf_stunden": 7.5}])
+        self.assertEqual(q["garmin"]["wochen"][-1]["minuten"], {"cycling": 60})
+
+    def test_each_person_has_own_encrypted_state(self):
+        env = {"GARMIN_PERSONAL_API_KEY": "k1", "DASHBOARD_PASSWORD": "a" * 16, "PERSON_2_GARMIN_KEY": "k2", "PERSON_2_PASSWORD": "b" * 16, "ANTHROPIC_API_KEY": "x"}
+        today = dt.date.today()
+        profile = PROFILE | {"start": today.isoformat(), "end": (today + dt.timedelta(days=100)).isoformat(), "minutes": [600] * 7}
+        key = sync.derive("b" * 16)
+        box = sync.seal({"at": 5, "profile": profile}, key)
+        good = answer(today)
+        good["weeks"][0]["sessions"] = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sync, "STATE", Path(folder)):
+            fetch = lambda _: copy.deepcopy(DATA)
+            boxes, _ = sync.build(env | {"UPDATE": f"{box['iv']}.{box['data']}"}, fetch=fetch, previous=lambda _: {}, ask=lambda *_: good)
+            one, two = sync.unseal(boxes[1], sync.derive("a" * 16)), sync.unseal(boxes[2], key)
+            self.assertEqual(one["training"], {})
+            self.assertEqual(two["training"]["profile"]["sport"], "Mountainbike")
+            self.assertEqual(len(two["training"]["plan"]["weeks"]), 5)
+            self.assertEqual([f.name for f in Path(folder).iterdir()], ["2.json"])
+            self.assertNotIn("Mountainbike", (Path(folder) / "2.json").read_text())
+            # Ein weiterer Lauf ohne Änderung fragt Claude nicht erneut und schreibt nichts.
+            before = (Path(folder) / "2.json").read_text()
+            boxes, _ = sync.build(env, fetch=fetch, previous=lambda _: {}, ask=lambda *_: self.fail("kein Aufruf erwartet"))
+            self.assertEqual((Path(folder) / "2.json").read_text(), before)
+
+            def broken(_):
+                raise OSError
+
+            # Garmin fällt aus: Der letzte Stand dient weiter, Berichte kommen trotzdem an.
+            report = sync.seal({"at": 6, "report": {"week": today.isoformat(), "feeling": 3}}, key)
+            again, problems = sync.build(env | {"UPDATE": f"{report['iv']}.{report['data']}"}, fetch=broken, previous=lambda _: boxes, ask=lambda *_: good)
+            self.assertEqual(sorted(problems), [1, 2])
+            self.assertEqual(sync.unseal(again[2], key)["training"]["reports"][0]["feeling"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

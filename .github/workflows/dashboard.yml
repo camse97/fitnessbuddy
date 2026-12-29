@@ -4,18 +4,32 @@ on:
     branches: [main]
   schedule:
     - cron: "23 4,8,12,16,20 * * *"
+    # Von Sonntag auf Montag: neuer Trainingsplan. Fällt der Lauf aus, holt der nächste es nach.
+    - cron: "17 0 * * 1"
+      timezone: Europe/Zurich
   workflow_dispatch:
+    inputs:
+      update:
+        description: Verschlüsselte Angaben aus dem Dashboard (von Hand leer lassen)
+        required: false
 permissions:
   contents: read
 concurrency:
   group: pages
+  queue: max # sonst verdrängt ein neuer Lauf wartende Sendungen
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # nur für den Zweig plaene
     outputs:
       problems: ${{ steps.sync.outputs.problems }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: plaene
+          path: state
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -30,6 +44,8 @@ jobs:
           GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_API_KEY_CAMILLE }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           DASHBOARD_REFRESH_TOKEN: ${{ secrets.DASHBOARD_REFRESH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          UPDATE: ${{ inputs.update }}
           PERSON_2_NAME: ${{ secrets.PERSON_2_NAME }}
           PERSON_2_GARMIN_KEY: ${{ secrets.PERSON_2_GARMIN_KEY }}
           PERSON_2_PASSWORD: ${{ secrets.PERSON_2_PASSWORD }}
@@ -45,6 +61,14 @@ jobs:
           PERSON_6_NAME: ${{ secrets.PERSON_6_NAME }}
           PERSON_6_GARMIN_KEY: ${{ secrets.PERSON_6_GARMIN_KEY }}
           PERSON_6_PASSWORD: ${{ secrets.PERSON_6_PASSWORD }}
+      - name: Pläne speichern
+        if: ${{ !cancelled() && steps.sync.outcome != 'skipped' }}
+        working-directory: state
+        run: |
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name=Fitnessbudy -c user.email=noreply@github.com commit -qm "Stand der Trainingspläne"
+          git push -q
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

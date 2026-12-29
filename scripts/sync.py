@@ -14,15 +14,19 @@ import os
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+import plan
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.enc.json"
-PLAN = ROOT / "plan.json"
+STATE = ROOT / "state"  # Zweig "plaene": Angaben, Berichte und Pläne, je Person verschlüsselt
 HISTORY_DAYS = 365 + 60  # 60 Tage Vorlauf, damit die Fitnesskurve über ein ganzes Jahr stimmt
 PAGE = 99
 ITERATIONS = 600_000
@@ -167,12 +171,26 @@ def collect(client, today):
     return data
 
 
-def encrypt(data, password):
-    key = PBKDF2HMAC(hashes.SHA256(), 32, SALT, ITERATIONS).derive(password.encode())
+def derive(password):
+    return PBKDF2HMAC(hashes.SHA256(), 32, SALT, ITERATIONS).derive(password.encode())
+
+
+def seal(data, key):
     nonce = os.urandom(12)
     sealed = AESGCM(key).encrypt(nonce, json.dumps(data, separators=(",", ":")).encode(), None)
-    b64 = lambda raw: base64.b64encode(raw).decode()
-    return {"v": 1, "iter": ITERATIONS, "salt": b64(SALT), "iv": b64(nonce), "data": b64(sealed)}
+    return {"iv": base64.b64encode(nonce).decode(), "data": base64.b64encode(sealed).decode()}
+
+
+def unseal(box, key):
+    """Inhalt oder None, wenn der Block nicht zu diesem Schlüssel gehört."""
+    try:
+        return json.loads(AESGCM(key).decrypt(base64.b64decode(box["iv"]), base64.b64decode(box["data"]), None))
+    except (InvalidTag, ValueError, KeyError, TypeError):
+        return None
+
+
+def encrypt(data, password):
+    return {"v": 1, "iter": ITERATIONS, "salt": base64.b64encode(SALT).decode()} | seal(data, derive(password))
 
 
 def read_people(env):
@@ -216,31 +234,79 @@ def previous_boxes(env):
         return {}
 
 
-def build(env, fetch=fetch_garmin, previous=previous_boxes):
+def load_state(slot, key):
+    try:
+        return unseal(json.loads((STATE / f"{slot}.json").read_text()), key) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(slot, state, key):
+    STATE.mkdir(exist_ok=True)
+    (STATE / f"{slot}.json").write_text(json.dumps(seal(state, key)))
+
+
+def training(slot, key, data, sent, api_key, ask):
+    """Übernimmt eine Sendung aus dem Browser, plant bei Bedarf neu und liefert den Stand fürs Dashboard."""
+    state, today = load_state(slot, key), dt.date.today()
+    before, problem = json.dumps(state), None
+    try:
+        if sent:
+            plan.apply_update(state, sent)
+            save_state(slot, state, key)  # Eingaben überstehen auch einen Absturz beim Planen
+        if plan.due(state, today):
+            plan.make(state, data, today, api_key, ask)
+            print(f"Person {slot}: neuer Trainingsplan")
+    except plan.PlanError as exc:
+        problem = str(exc)
+        print(f"Person {slot}: kein neuer Trainingsplan")
+    except Exception as exc:  # Ein Fehler beim Planen darf das Dashboard nie aufhalten.
+        problem = "Der Plan konnte nicht erstellt werden. Der nächste Lauf versucht es erneut."
+        print(f"::warning::Person {slot}: Trainingsplan fehlgeschlagen ({type(exc).__name__})")
+    if json.dumps(state) != before:
+        save_state(slot, state, key)
+    shown = {k: state[k] for k in ("at", "profile", "reports", "plan", "past", "since") if k in state}
+    return shown | ({"problem": problem} if problem else {})
+
+
+def build(env, fetch=fetch_garmin, previous=previous_boxes, ask=plan.ask_claude):
     people, problems = read_people(env)
-    boxes = {}
+    boxes, ready = {}, {}
+    old = None
     for slot, person in people.items():
+        person["aes"] = derive(person["password"])
         try:
             data = fetch(person["key"])
+            data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             hint = " Der Garmin-Schlüssel ist vermutlich abgelaufen." if status in (400, 401, 403) else ""
             problems[slot] = f"Garmin-Abruf fehlgeschlagen ({status or type(exc).__name__}).{hint}"
-            continue
-        data["generated"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+            old = previous(env) if old is None else old
+            data = unseal(old.get(slot), person["aes"])  # letzter Stand, damit Plan und Bericht trotzdem gehen
+        if data:
+            ready[slot] = data
+    # Die Sendung verrät nicht, von wem sie ist: Nur der passende Schlüssel öffnet sie.
+    iv, _, sealed = env.get("UPDATE", "").strip().partition(".")
+    sent = {slot: unseal({"iv": iv, "data": sealed}, people[slot]["aes"]) for slot in ready} if sealed else {}
+    if sealed and not any(sent.values()):
+        print("::warning::Eine Sendung passt zu keinem Passwort und wurde verworfen.")
+    api_key = env.get("ANTHROPIC_API_KEY", "").strip()
+    with ThreadPoolExecutor() as pool:
+        jobs = {slot: pool.submit(training, slot, people[slot]["aes"], data, sent.get(slot), api_key, ask) for slot, data in ready.items()}
+    for slot, data in ready.items():
+        data["training"] = jobs[slot].result()
+        data.pop("refresh", None)
         # Darf nur Abläufe dieses Repositorys steuern und wird erst mit einem Passwort lesbar.
         if token := env.get("DASHBOARD_REFRESH_TOKEN", "").strip():
             data["refresh"] = {"repo": env.get("GITHUB_REPOSITORY"), "token": token}
-        if slot == 1:
-            if PLAN.exists():  # Der Plan gehört nur Platz 1.
-                data["plan"] = json.loads(PLAN.read_text())
-        else:
+        if slot != 1:
             data["guest"] = True
-            data["name"] = person["name"]
-        boxes[slot] = encrypt(data, person["password"])
-    if problems:
-        old = previous(env)
-        boxes = {slot: old[slot] for slot in problems if slot in old} | boxes
+            data["name"] = people[slot]["name"]
+        boxes[slot] = encrypt(data, people[slot]["password"])
+    if lost := problems.keys() - boxes.keys():
+        old = previous(env) if old is None else old
+        boxes |= {slot: old[slot] for slot in lost if slot in old}
     return boxes, problems
 
 

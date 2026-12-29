@@ -2,7 +2,7 @@
 
 Persönliches Garmin-Dashboard als statische Webseite auf GitHub Pages.
 
-GitHub Actions holt fünfmal am Tag die eigenen Daten über die offizielle
+GitHub Actions holt mehrmals am Tag die eigenen Daten über die offizielle
 [Garmin Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api),
 verschlüsselt sie und veröffentlicht die Seite. Entschlüsselt wird erst im
 Browser mit dem Dashboard-Passwort. Im Repository liegen keine Gesundheitsdaten,
@@ -38,6 +38,22 @@ Dashboard. Je Person drei Secrets, `<n>` ist ein freier Platz von 2 bis 6:
 Jedes Passwort öffnet nur die eigenen Werte. Zum Entfernen die Secrets löschen
 und den Ablauf neu starten. Scheitert der Abruf einer Person, bleibt ihr letzter
 Stand online. Wer das Repository verwaltet, könnte die Daten aller einsehen.
+
+## Trainingsplan
+
+Unter „Plan“ füllt jede Person ihren Fragebogen aus. Der Browser verschlüsselt
+die Angaben mit ihrem Schlüssel und schickt sie als Eingabe an den Ablauf.
+`scripts/plan.py` fragt damit Claude (`claude-opus-5-6`) nach einem Plan für fünf
+Wochen, prüft ihn gegen die verfügbare Zeit und legt ihn verschlüsselt im Zweig
+`plaene` ab. Neu geplant wird in der Nacht auf Montag, nach geänderten Angaben
+und nach einem nachgereichten Wochenbericht, höchstens sechsmal je Person und Tag.
+
+Nötig sind `DASHBOARD_REFRESH_TOKEN` (siehe oben) und das Secret
+`ANTHROPIC_API_KEY` aus der [Claude Console](https://platform.claude.com/settings/keys).
+Der Schlüssel gilt für alle Personen und wird nach Verbrauch abgerechnet. An
+Claude gehen Angaben, Wochenberichte und verdichtete Garmin-Werte, aber keine
+Namen von Einheiten. Nach einem Passwortwechsel muss die Person ihre Angaben neu
+eingeben, weil die alten nur mit dem alten Passwort lesbar sind.
 
 ## Kennzahlen
 

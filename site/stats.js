@@ -116,3 +116,12 @@ export function advice(data, fit, today) {
   const title = !signals.some(x => x.name !== 'Belastung') ? 'Keine aktuellen Erholungswerte' : bad === 0 ? 'Bereit für eine harte Einheit' : bad === 1 ? 'Heute besser locker trainieren' : 'Heute ist Erholung dran';
   return { title, signals };
 }
+
+// Woche (Montag), für die ein Bericht fehlt: sonntags die laufende, bis Mittwoch noch die letzte.
+export function reportWeek(training, today) {
+  if (!training?.plan || !training.since) return null;
+  const weekday = (day(today).getDay() + 6) % 7;
+  const week = weekday === 6 ? monday(today) : weekday <= 2 ? addDays(monday(today), -7) : null;
+  if (!week || addDays(week, 6) < training.since || (training.reports || []).some(r => r.week === week)) return null;
+  return week;
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitness, weeks, advice, monday, sport, bike, rhythm, ownRhythm, addDays } from '../site/stats.js';
+import { fitness, weeks, advice, monday, sport, bike, rhythm, ownRhythm, addDays, reportWeek } from '../site/stats.js';
 
 const T = '2026-12-29';
 const run = (d, load = 70) => ({ type: 'running', start: d + ' 08:00:00', dur: 3600, load, z: [0, 3000, 600, 0, 0] });
@@ -37,4 +37,10 @@ test('Ziele für Gäste folgen dem eigenen Schnitt', () => {
   const list = Array.from({ length: 8 }, (_, w) => [0, 2].map(i => run(addDays('2026-12-21', i - 7 * w)))).flat().concat({ type: 'padel', start: '2026-12-10 10:00:00', dur: 3600 }, { type: 'padel', start: '2026-11-20 10:00:00', dur: 3600 });
   assert.deepEqual(ownRhythm(list, T), [{ sport: 'Joggen', times: 2, days: 7 }, { sport: 'Padel', times: 1, days: 14 }]);
   assert.deepEqual(ownRhythm([], T), []);
+});
+test('Wochenbericht ist sonntags und bis Mittwoch fällig', () => {
+  const t = { plan: {}, since: '2026-12-22', reports: [] };
+  assert.equal(reportWeek(t, '2026-12-27'), '2026-12-21'); assert.equal(reportWeek(t, '2026-12-30'), '2026-12-21');
+  assert.equal(reportWeek(t, '2026-12-31'), null); assert.equal(reportWeek({ ...t, since: '2026-12-28' }, '2026-12-29'), null);
+  assert.equal(reportWeek({ ...t, reports: [{ week: '2026-12-21' }] }, '2026-12-28'), null); assert.equal(reportWeek({}, '2026-12-27'), null);
 });
