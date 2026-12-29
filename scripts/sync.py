@@ -105,18 +105,33 @@ def with_retry(read, sleep=time.sleep):
             sleep(wait)
 
 
+def search(client, **params):
+    params = {"limit": PAGE, "sortBy": "startLocal", "sortOrder": "desc", **params}
+    return with_retry(
+        lambda: client.get("/activitylist-service/activities/search/activities", params=params)
+    ) or []
+
+
 def fetch_activities(client, start, end):
-    rows, offset = [], 0
-    while True:
-        page = with_retry(
-            lambda: client.search_activities(
-                start=offset, limit=PAGE, start_date=start, end_date=end
-            )
-        ) or []
-        rows += page
-        if len(page) < PAGE:
-            return [activity(a) for a in rows]
-        offset += PAGE
+    """Blättert bis zur ersten leeren Seite, weil Garmin Seiten kürzen kann.
+
+    Die neueste Seite ohne Datumsfilter dient als Gegenprobe: Was nur dort
+    auftaucht, hätte der Datumsfilter verschluckt.
+    """
+    found, offset = {}, 0
+    while page := search(client, start=offset, startDate=start.isoformat(), endDate=end.isoformat()):
+        if all(a["activityId"] in found for a in page):
+            break
+        found |= {a["activityId"]: a for a in page}
+        offset += len(page)
+    newest = {
+        a["activityId"]: a
+        for a in search(client, start=0)
+        if (a.get("startTimeLocal") or "") >= start.isoformat()
+    }
+    extra = newest.keys() - found.keys()
+    print(f"Einheiten: {len(found)} mit Datumsfilter, {len(extra)} zusätzlich ohne Filter")
+    return [activity(a) for a in (newest | found).values() if a.get("startTimeLocal")]
 
 
 def collect(client, today):

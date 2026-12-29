@@ -28,7 +28,11 @@ class FakeClient:
         self.count = count
         self.sleep_windows = []
 
-    def search_activities(self, *, start, limit, start_date, end_date):
+    def get(self, path, *, params):
+        start = params["start"]
+        if "startDate" not in params:
+            start, self.unfiltered = -2, True  # zwei neuere Einheiten nur ohne Filter
+        limit = min(params["limit"], 40)  # Garmin liefert weniger als verlangt
         return [
             {"activityId": i, "activityName": "Lauf", "activityType": {"typeKey": "running"},
              "startTimeLocal": "2026-12-20 08:00:00", "duration": 3600.0, "distance": 10000.0,
@@ -56,7 +60,7 @@ class SyncTest(unittest.TestCase):
     def test_collects_all_pages_and_tolerates_missing_metrics(self):
         client = FakeClient()
         data = sync.collect(client, TODAY)
-        self.assertEqual(len(data["activities"]), 120)
+        self.assertEqual(len(data["activities"]), 122)
         self.assertEqual(data["activities"][0]["z"], [0, 3000, 0, 0, 0])
         self.assertEqual(data["missing"], ["hrv"])
         self.assertEqual(data["days"][0]["rhr"], 48)
@@ -70,7 +74,7 @@ class SyncTest(unittest.TestCase):
 
     def test_activity_errors_abort(self):
         client = FakeClient()
-        client.search_activities = lambda **_: (_ for _ in ()).throw(HttpError(401))
+        client.get = lambda *_, **__: (_ for _ in ()).throw(HttpError(401))
         with self.assertRaises(HttpError):
             sync.collect(client, TODAY)
 
