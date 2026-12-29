@@ -161,6 +161,21 @@ def collect(client, today):
     return data
 
 
+def report_freshness(client, data, today):
+    """Nur Ja/Nein, damit das öffentliche Protokoll keine Trainingstage verrät."""
+    since = (today - dt.timedelta(days=14)).isoformat()
+    fresh = {
+        "Einheiten": any(a["start"] >= since for a in data["activities"]),
+        "Tageswerte": any(r["d"] >= since and r["rhr"] for r in data["days"]),
+        "Schlaf": any(r["d"] >= since and r["total"] for r in data["sleep"]),
+    }
+    if not fresh["Einheiten"]:
+        rows = search(client, start=0, excludeChildren="false")
+        fresh["Teileinheiten"] = any((a.get("startTimeLocal") or "") >= since for a in rows)
+    for name, ok in fresh.items():
+        print(f"{name} aus den letzten 14 Tagen: {'ja' if ok else 'nein'}")
+
+
 def encrypt(data, password):
     key = PBKDF2HMAC(hashes.SHA256(), 32, SALT, ITERATIONS).derive(password.encode())
     nonce = os.urandom(12)
@@ -187,6 +202,7 @@ def main():
             token = with_retry(lambda: auth.obtain_token(api_key))
         with GarminPersonalApiClient(token.access_token) as client:
             data = collect(client, dt.date.today())
+            report_freshness(client, data, dt.date.today())
     except Exception as exc:
         status = getattr(exc, "status_code", None)
         hint = " Der Garmin-Schlüssel ist vermutlich abgelaufen." if status in (400, 401, 403) else ""
