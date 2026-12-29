@@ -66,7 +66,11 @@ eingeben, weil die alten nur mit dem alten Passwort lesbar sind.
   locker, zwei oder mehr bedeuten Erholung. Das sind Faustregeln, kein
   medizinischer Rat.
 
-- **Rhythmus**: Ziele je Sportart stehen als `RHYTHM` in `site/stats.js`.
+- **Rhythmus**: Jede Person wählt unter „Heute“ bis zu fünf Sportarten mit Ziel pro
+  Woche oder zwei Wochen. Gespeichert wird verschlüsselt im Zweig `plaene`. Die
+  Liste der Garmin-Sportarten steht in `site/sports.js`.
+
+Das Strandbild ist von Nattu Adnan ([Unsplash](https://unsplash.com/photos/Ai2TRdvI6gM)).
 
 ## Entwickeln
 

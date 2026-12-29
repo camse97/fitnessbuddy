@@ -77,6 +77,17 @@ class PlanTest(unittest.TestCase):
                 plan.make(state, DATA, TODAY, "k", ask=lambda *_, bad=bad: bad)
             self.assertNotIn("plan", state)
 
+    def test_prefs_are_limited_and_do_not_trigger_a_plan(self):
+        state, rows = {}, [{"sport": f"S{i}", "times": 99, "days": 14} for i in range(7)] + [{"sport": "", "times": 1}]
+        self.assertTrue(plan.apply_update(state, {"at": 9, "prefs": {"sports": rows}}))
+        self.assertEqual(state["prefs"]["sports"][0], {"sport": "S0", "times": 14, "days": 14})
+        self.assertEqual(len(state["prefs"]["sports"]), 5)
+        self.assertFalse(plan.due(state, TODAY))
+        self.assertTrue(plan.apply_update(state, {"at": 8, "profile": PROFILE}))  # andere Art, eigene Reihenfolge
+        self.assertIn("S0", plan.question(state, DATA, TODAY))
+        with self.assertRaises(plan.PlanError):
+            plan.apply_update(state, {"at": 10, "prefs": {"sports": []}})
+
     def test_daily_limit_and_missing_key(self):
         state = fresh()
         with self.assertRaisesRegex(plan.PlanError, "Claude-Schlüssel"):
@@ -114,7 +125,7 @@ class PlanTest(unittest.TestCase):
             fetch = lambda _: copy.deepcopy(DATA)
             boxes, _ = sync.build(env | {"UPDATE": f"{box['iv']}.{box['data']}"}, fetch=fetch, previous=lambda _: {}, ask=lambda *_: good)
             one, two = sync.unseal(boxes[1], sync.derive("a" * 16)), sync.unseal(boxes[2], key)
-            self.assertEqual(one["training"], {})
+            self.assertNotIn("profile", one["training"])
             self.assertEqual(two["training"]["profile"]["sport"], "Mountainbike")
             self.assertEqual(len(two["training"]["plan"]["weeks"]), 5)
             self.assertEqual([f.name for f in Path(folder).iterdir()], ["2.json"])

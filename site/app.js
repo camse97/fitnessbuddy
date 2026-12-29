@@ -1,6 +1,7 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, mean, sport, rhythm, ownRhythm, RHYTHM, SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
+import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
 import { planView } from './plan.js';
+import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -138,30 +139,78 @@ function dailyCharts() {
   ];
 }
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
-const stack = (rows, keys) => keys.map((k, i) => ({ name: k, color: COLORS[i], vals: rows.map(r => r[k]) })).filter(s => s.vals.some(v => v > 0));
+const stack = (rows, part, keys) => keys.map((k, i) => ({ name: k, color: k === OTHER ? 'var(--axis)' : COLORS[i], vals: rows.map(r => r[part][k]) })).filter(s => s.vals.some(v => v > 0));
 function reportHint() {
   const week = reportWeek(data.training, today());
   return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Wochenbericht fehlt noch. ', el('a', { href: '#plan', textContent: 'Bericht ausfüllen' })));
 }
+// ---------- Bevorzugte Sportarten und Ziele ----------
+let editing = null, pending = null, saved = ''; // pending: gewählt, aber noch nicht im veröffentlichten Stand
+const banner = name => { document.documentElement.dataset.banner = name; };
+const goals = () => data.training?.prefs?.sports ?? (data.guest ? ownRhythm(data.activities, today()) : RHYTHM);
+function sportSelect(value, empty, change, label = name => name) {
+  const s = el('select', {}, el('option', { value: '', textContent: empty }), ...GROUPS.map(g => el('optgroup', { label: g.name }, ...g.sports.map(name => el('option', { value: name, textContent: label(name) })))));
+  s.setAttribute('aria-label', 'Sportart'); s.value = value || ''; s.onchange = () => change(s.value);
+  return s;
+}
+async function savePrefs(sports) {
+  pending = { sports }; editing = null; only = null;
+  data.training = { ...data.training, prefs: pending };
+  const say = message => { saved = message; const live = $('saved'); if (live) live.firstChild.textContent = message; };
+  render();
+  const mine = pending, ok = await send({ prefs: pending }, say, 'Gilt ab sofort. Wird für deine anderen Geräte gespeichert …');
+  if (pending && pending !== mine) return; // inzwischen erneut geändert
+  if (ok) saved = 'Gespeichert.';
+  render();
+}
+function prefsForm(first) {
+  const rows = editing, option = (value, textContent) => el('option', { value, textContent });
+  const list = rows.map((r, i) => {
+    const times = el('select', {}, option(0, 'ohne Ziel'), ...Array.from({ length: 10 }, (_, n) => option(n + 1, `${n + 1}×`))), per = el('select', {}, option(7, 'pro Woche'), option(14, 'in 2 Wochen'));
+    times.setAttribute('aria-label', 'Wie oft'); per.setAttribute('aria-label', 'Zeitraum');
+    times.value = r.times; per.value = r.days; per.disabled = !r.times;
+    times.onchange = () => { r.times = +times.value; per.disabled = !r.times; }; per.onchange = () => { r.days = +per.value; };
+    const sport = sportSelect(r.sport, 'Sportart wählen', name => { r.sport = name; }); sport.required = true;
+    return el('div', { className: 'pref' }, sport, times, per, el('button', { type: 'button', textContent: 'Entfernen', onclick: () => { rows.splice(i, 1); render(); } }));
+  });
+  const error = el('p'); error.setAttribute('role', 'alert');
+  const form = el('form', { className: 'prefs' }, ...list,
+    rows.length < MAX_SPORTS ? el('button', { type: 'button', className: 'add', textContent: 'Sportart hinzufügen', onclick: () => { rows.push({ sport: '', times: 1, days: 7 }); render(); } }) : null, error,
+    el('div', { className: 'weeknav' }, el('button', { className: 'send', textContent: 'Speichern' }), first ? null : el('button', { type: 'button', textContent: 'Abbrechen', onclick: () => { editing = null; render(); } })));
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!rows.length) { error.textContent = 'Wähle mindestens eine Sportart.'; return; }
+    if (new Set(rows.map(r => r.sport)).size < rows.length) { error.textContent = 'Jede Sportart darf nur einmal vorkommen.'; return; }
+    savePrefs(rows.map(({ sport, times, days }) => ({ sport, times, days })));
+  };
+  return el('section', { className: 'wide' }, el('h2', { textContent: first ? 'Welche Sportarten machst du?' : 'Deine Sportarten und Ziele' }),
+    el('p', { textContent: `Wähle bis zu ${MAX_SPORTS} Sportarten und wie oft du sie machen möchtest. Alles Übrige erscheint unter „Anderes“.${first && rows[0]?.sport ? ' Der Vorschlag stammt aus deinen letzten 8 Wochen.' : ''}` }), form);
+}
 function rhythmBox() {
-  const goals = data.guest ? ownRhythm(data.activities, today()) : RHYTHM, list = rhythm(data.activities, today(), goals), due = list.filter(r => r.open);
+  const first = !!data.guest && !data.training?.prefs;
+  if (first && !editing) { editing = ownRhythm(data.activities, today()); if (!editing.length) editing = [{ sport: '', times: 1, days: 7 }]; }
+  if (editing) return prefsForm(first);
+  const list = rhythm(data.activities, today(), goals().filter(g => g.times)), due = list.filter(r => r.open);
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
-  if (!list.length) return null;
   const rows = list.map(r => {
     const bar = el('span', { className: 'steps' }, ...Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' })));
     return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
       el('span', { textContent: `${r.days === 7 ? 'diese Woche' : `letzte ${r.days} Tage`}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
       el('small', { textContent: `Schnitt über 8 Wochen: ${nf(r.average, 1)}` }));
   });
-  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : 'Dein Rhythmus ist erfüllt' }),
-    el('p', { textContent: (data.guest ? 'Die Ziele entsprechen deinem Schnitt der letzten 8 Wochen.' : 'Rad und Gym zählen je Kalenderwoche, Joggen und Padel über die letzten 14 Tage.') + ' Einheiten ab 15 Minuten zählen.' }), el('ul', { className: 'rhythm' }, ...rows));
+  const free = goals().filter(g => !g.times).map(g => g.sport);
+  const status = el('span', { id: 'saved' }, el('span', { textContent: saved })); status.setAttribute('role', 'status');
+  if (pending && saved && !saved.startsWith('Gilt')) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
+  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : list.length ? 'Dein Rhythmus ist erfüllt' : 'Deine Sportarten' }),
+    el('p', { textContent: `Wochenziele zählen je Kalenderwoche, Zweiwochenziele über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.${free.length ? ` Ohne Ziel: ${free.join(', ')}.` : ''}` }), el('ul', { className: 'rhythm' }, ...rows),
+    el('div', { className: 'weeknav' }, el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { editing = structuredClone(goals()); saved = ''; render(); } }), status));
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
 const from = () => addDays(today(), 1 - days);
 const views = {
   heute() {
-    const f = fit.filter(r => r.d >= from()), w = weeks(data.activities, from(), today()), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
+    const f = fit.filter(r => r.d >= from()), mine = goals().map(g => g.sport), w = weeks(data.activities, from(), today(), mine), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
     const out = [];
     if (f.length) {
       const a = f[0].fit, b = f.at(-1).fit, diff = b - a;
@@ -170,12 +219,12 @@ const views = {
         note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt. Krafttraining zählt hier eher zu wenig, weil Garmin die Belastung aus dem Puls ableitet.`,
         x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] }));
     } else out.push(chart({ wide: true, title: 'Fitness', note: '', x: [], series: [] }));
-    const full = w.filter(r => !r.running), hours = mean(full.map(r => SPORTS.reduce((t, k) => t + r[k], 0)));
+    const full = w.filter(r => !r.running), hours = mean(full.map(r => Object.values(r.hours).reduce((t, h) => t + h, 0)));
     out.push(chart({ title: 'Stunden pro Woche', note: `Im Schnitt ${nf(hours, 1)} Stunden. Die laufende Woche ist noch nicht vollständig.`, x, label: lab, bars: true, digits: 1, unit: ' h',
-      series: stack(w, SPORTS) }));
-    const riding = w.some(r => BIKES.some(k => r[k] > 0));
-    const climb = mean(full.map(r => BIKES.reduce((t, k) => t + r[k], 0)));
-    if (riding) out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, BIKES) }));
+      series: stack(w, 'hours', [...mine, OTHER]) }));
+    const riding = w.some(r => BIKES.some(k => r.climb[k] > 0));
+    const climb = mean(full.map(r => BIKES.reduce((t, k) => t + r.climb[k], 0)));
+    if (riding) out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, 'climb', BIKES) }));
     const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
     out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche, nur Rad und Joggen. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
       series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
@@ -196,13 +245,19 @@ const views = {
     return out;
   },
   aktivitaeten() {
-    const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || sport(a) === only)).sort((a, b) => a.start < b.start ? 1 : -1);
-    const chips = el('div', { className: 'chips' }, ...[null, ...SPORTS].map(k => { const b = el('button', { textContent: k ?? 'Alle' }); b.setAttribute('aria-pressed', only === k); b.onclick = () => { only = k; shown = 30; render(); }; return b; }));
+    const mine = goals().map(g => g.sport), riding = mine.some(n => chain(n).includes(BIKE));
+    // Wer Rad fährt, bekommt immer die Gesamtansicht und die drei wichtigsten Radarten.
+    const filters = [null, ...new Set([...(riding ? [BIKE, ...BIKES.slice(0, 3)] : []), ...mine]), OTHER];
+    const pick = k => { only = k; shown = 30; render(); };
+    const inRange = data.activities.filter(a => a.start.slice(0, 10) >= from());
+    const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || (only === OTHER ? bucket(a, mine) === OTHER : matches(a, only)))).sort((a, b) => a.start < b.start ? 1 : -1);
+    const chips = el('div', { className: 'chips' }, ...filters.map(k => { const b = el('button', { textContent: k ?? 'Alle' }); b.setAttribute('aria-pressed', only === k); b.onclick = () => pick(k); return b; }),
+      sportSelect(filters.includes(only) ? '' : only, 'Weitere Sportart …', name => pick(name || null), name => { const n = inRange.filter(a => matches(a, name)).length; return n ? `${name} (${n})` : name; }));
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
-    const pace = a => !a.dist || !a.dur ? '' : sport(a) !== 'Rad' && sport(a) !== 'Joggen' ? '' : sport(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
-    const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
+    const pace = a => !a.dist || !a.dur ? '' : top(a) !== BIKE && top(a) !== 'Joggen' ? '' : top(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
+    const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', kind(a), hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
     const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum. Neueste zuerst${list.length > shown ? `, angezeigt sind ${shown} bis zurück zum ${short(list[shown - 1].start)}` : '.'}` }),
-      el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
+      el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Sportart', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
     if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
     return [box];
   },
@@ -221,7 +276,8 @@ function render() {
 }
 
 function start(d) {
-  data = d; fit = fitness(data.activities, today());
+  data = d; if (pending) data.training = { ...data.training, prefs: pending };
+  banner(!data.guest && !data.demo ? 'mine' : 'beach'); fit = fitness(data.activities, today());
   const a = advice(data, fit, today());
   $('title').textContent = a.title;
   $('state').textContent = data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : Date.now() - Date.parse(data.generated) > 864e5 ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : a.signals.length ? `${data.name ? `Hallo ${data.name}. ` : ''}Einschätzung aus deinen letzten Garmin-Werten.` : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
@@ -259,6 +315,7 @@ function store(mode, run) {
 }
 
 function lock(box) {
+  banner('beach');
   $('title').textContent = 'Fitnessbudy'; $('state').textContent = 'Gib dein Passwort ein, um dein eigenes Dashboard zu öffnen.';
   $('lock').hidden = false; $('pw').focus();
   $('lock').onsubmit = async e => {
@@ -310,17 +367,18 @@ async function refresh() {
   $('refresh').disabled = false;
 }
 // Schickt Angaben oder Bericht an den Ablauf, verschlüsselt mit dem eigenen Schlüssel.
-async function send(payload, say) {
+async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …') {
   if (data.demo) return say('Das sind Beispieldaten. Melde dich an, um einen Plan zu erstellen.');
   if (!data.refresh) return say('Zum Speichern fehlt noch der Zugang für den Knopf „Jetzt aktualisieren“.');
-  const at = Math.max(Date.now(), (data.training?.at || 0) + 1), iv = crypto.getRandomValues(new Uint8Array(12));
+  const what = Object.keys(payload)[0], at = Math.max(Date.now(), (data.training?.seen?.[what] || 0) + 1), iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, unlocked.key, new TextEncoder().encode(JSON.stringify({ at, ...payload }))));
   const b64 = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
   const update = `${b64(iv)}.${b64(sealed)}`;
   if (update.length > 60000) return say('Der Text ist zu lang. Kürze ihn etwas.');
-  say('Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …');
-  const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.at || 0) >= at, 12);
+  say(text);
+  const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.seen?.[what] || 0) >= at, 12);
   if (!plain) return false;
+  if (what === 'prefs' && payload.prefs === pending) pending = null;
   start(plain);
   return true;
 }

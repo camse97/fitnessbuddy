@@ -12,7 +12,6 @@ WEEKS = 5
 DAILY_LIMIT = 6  # Aufrufe je Person und Tag, damit ein Fehler oder ein Gast keine hohen Kosten auslöst
 TEXTS = ("sport", "goal", "races", "level", "health", "gear", "likes", "general")
 DATES = ("start", "seasonStart", "seasonEnd", "end")
-SPORTS = ["Rad", "Gym", "Joggen", "Padel", "Anderes"]
 INTENSITIES = ["Erholung", "Locker", "Mittel", "Hart", "Kraft"]
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
@@ -76,19 +75,33 @@ def clean_report(raw):
     }
 
 
+def clean_prefs(raw):
+    """Bis zu fünf Sportarten mit Ziel: `times` Einheiten in 7 oder 14 Tagen, 0 heisst ohne Ziel."""
+    sports = {}
+    for row in raw.get("sports") or []:
+        if name := text(row.get("sport"), 40):
+            sports.setdefault(name, {"sport": name, "times": number(row.get("times"), 0, 14) or 0, "days": 14 if row.get("days") == 14 else 7})
+    if not sports:
+        raise PlanError("Es ist keine Sportart ausgewählt.")
+    return {"sports": list(sports.values())[:5]}
+
+
 def apply_update(state, update):
-    """Übernimmt neue Angaben oder einen Wochenbericht. Alte Sendungen zählen nicht erneut."""
-    at = update.get("at")
-    if not isinstance(at, int) or at <= state.get("at", 0):
+    """Übernimmt Angaben, Wochenbericht oder Sportarten. Ältere Sendungen derselben Art zählen nicht."""
+    at, what = update.get("at"), next((k for k in ("profile", "report", "prefs") if k in update), None)
+    seen = state.setdefault("seen", {})
+    if not isinstance(at, int) or not what or at <= seen.get(what, 0):
         return False
-    if "profile" in update:
+    if what == "profile":
         state["profile"] = clean_profile(update["profile"])
         state["profileAt"] = at
-    elif "report" in update:
+    elif what == "prefs":
+        state["prefs"] = clean_prefs(update["prefs"])
+    else:
         report = clean_report(update["report"]) | {"at": at}
         kept = [r for r in state.get("reports", []) if r["week"] != report["week"]]
         state["reports"] = sorted([*kept, report], key=lambda r: r["week"])[-12:]
-    state["at"] = at
+    seen[what] = at
     return True
 
 
@@ -174,6 +187,7 @@ So planst du:
 - Leite die Phasen vom Ziel rückwärts ab: gewünschte Aufbauphase, Saisonstart, Wettkämpfe, wie lange die Form halten soll, Trainingsende. Nutze bewährte Trainingslehre der jeweiligen Sportart, etwa Periodisierung, Entlastungswochen, überwiegend lockere Ausdauer, spezifische Einheiten näher am Ziel und Tapering.
 - Gehe vom tatsächlichen Umfang der letzten Wochen aus, nicht vom Wunsch, und steigere schrittweise. Sind die Daten dünn, plane vorsichtig und sage es.
 - Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist, und plane mindestens einen Ruhetag pro Woche.
+- Berücksichtige die bevorzugten Sportarten und ihre gewünschte Häufigkeit, soweit sie zum Ziel, zur Zeit und zur Erholung passen.
 - Weitere Sportarten und Verpflichtungen zählen zur Belastung. Plane regelmässige Termine der Person als Einheit ein.
 - Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Vergleiche Geplantes mit Absolviertem. Verpasste Einheiten werden nicht nachgeholt.
 - Bei Schmerzen, Krankheitszeichen oder gesundheitlichen Einschränkungen planst du zurückhaltend und empfiehlst ärztliche oder physiotherapeutische Abklärung. Stelle keine Diagnosen.
@@ -206,7 +220,7 @@ SCHEMA = obj(
             sessions=many(
                 obj(
                     date=words("JJJJ-MM-TT"),
-                    sport={"type": "string", "enum": SPORTS},
+                    sport=words("Sportart, wo passend wie in bevorzugte_sportarten benannt"),
                     title=words("Kurzer Name"),
                     minutes={"type": "integer"},
                     intensity={"type": "string", "enum": INTENSITIES},
@@ -254,6 +268,9 @@ def question(state, data, today):
         "erste_woche_ab": monday(today).isoformat(),
         "angaben": {name: profile[key] for key, name in names.items() if profile.get(key)},
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
+        "bevorzugte_sportarten": [
+            {"sportart": s["sport"], "wunsch": f"{s['times']}-mal in {s['days']} Tagen" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
+        ],
         "garmin": summarize(data, today),
         "wochenberichte": [
             {"woche_ab": r["week"], "befinden_1_schlecht_5_sehr_gut": r["feeling"], "anstrengung_1_bis_10": r["effort"], "motivation_1_bis_5": r["motivation"],

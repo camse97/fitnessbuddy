@@ -1,46 +1,32 @@
 // Reine Berechnungen ohne DOM, damit sie testbar bleiben.
+import { BIKE, OTHER, bucket, matches, top } from './sports.js';
 export const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 export const day = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n); return iso(x); };
 export const monday = s => addDays(s, -((day(s).getDay() + 6) % 7));
 export const mean = a => { const b = a.filter(v => v != null); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
 
-// Dein Trainingsrhythmus: `times` Einheiten in `days` Tagen. 7 heisst Kalenderwoche ab Montag,
-// alles andere ein gleitendes Fenster bis heute.
+// Ausgangswerte für Platz 1, bis dort eigene Ziele gespeichert sind: `times` Einheiten in `days` Tagen.
+// 7 heisst Kalenderwoche ab Montag, 14 ein gleitendes Fenster bis heute.
 export const RHYTHM = [
-  { sport: 'Rad', times: 3, days: 7 },
+  { sport: BIKE, times: 3, days: 7 },
   { sport: 'Gym', times: 3, days: 7 },
   { sport: 'Joggen', times: 1, days: 14 },
   { sport: 'Padel', times: 1, days: 14 },
 ];
-export const SPORTS = ['Rad', 'Gym', 'Joggen', 'Padel', 'Anderes'];
-export const BIKES = ['Mountainbike', 'Gravel', 'Übriges Rad'];
+export const MAX_SPORTS = 5;
+export const BIKES = ['Mountainbike', 'Gravel', 'Rennrad', 'Übriges Rad'];
 const MIN_SECONDS = 15 * 60; // kürzere Aufzeichnungen zählen nicht als Einheit
 
-export function sport(a) {
-  const type = a.type || '';
-  if (/padel|paddelball/.test(type) || /\bpadel\b/i.test(a.name || '')) return 'Padel';
-  if (/cycling|biking|bike|bmx|cyclocross|virtual_ride/.test(type)) return 'Rad';
-  if (/running|treadmill|\brun\b|_run$/.test(type)) return 'Joggen';
-  if (/strength|hiit|fitness_equipment|indoor_cardio/.test(type)) return 'Gym';
-  return 'Anderes';
-}
-export function bike(a) {
-  if (sport(a) !== 'Rad') return null;
-  if (/mountain|downhill|enduro/.test(a.type)) return 'Mountainbike';
-  return /gravel|cyclocross/.test(a.type) ? 'Gravel' : 'Übriges Rad';
-}
-
-const sessions = (activities, name) => activities.filter(a => sport(a) === name && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
+const sessions = (activities, name) => activities.filter(a => matches(a, name) && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
 const lastWeeks = (dates, today) => dates.filter(d => d >= addDays(monday(today), -56) && d < monday(today)).length;
 
-// Ziele für Gäste: was sie in den letzten 8 vollen Wochen im Schnitt geschafft haben.
+// Vorschlag für neue Personen: ihre häufigsten Sportarten der letzten 8 vollen Wochen.
 export function ownRhythm(activities, today) {
-  return SPORTS.flatMap(name => {
-    const perWeek = lastWeeks(sessions(activities, name), today) / 8;
-    if (perWeek >= .75) return [{ sport: name, times: Math.round(perWeek), days: 7 }];
-    return perWeek >= .25 ? [{ sport: name, times: 1, days: 14 }] : [];
-  });
+  return [...new Set(activities.map(top))].filter(name => name !== OTHER)
+    .map(sport => ({ sport, perWeek: lastWeeks(sessions(activities, sport), today) / 8 })).filter(r => r.perWeek >= .25)
+    .sort((a, b) => b.perWeek - a.perWeek).slice(0, MAX_SPORTS)
+    .map(({ sport, perWeek }) => perWeek >= .75 ? { sport, times: Math.round(perWeek), days: 7 } : { sport, times: 1, days: 14 });
 }
 
 // Stand jedes Ziels: erledigt im aktuellen Fenster, letzte Einheit und Schnitt der letzten 8 vollen Wochen.
@@ -76,18 +62,19 @@ export function fitness(activities, to) {
   });
 }
 
-export function weeks(activities, from, to) {
+// Je Woche: Stunden nach `names` und „Anderes“, Höhenmeter je Radart, Stunden je Pulsbereich.
+export function weeks(activities, from, to, names = []) {
   const out = [];
   for (let w = monday(from); w <= to; w = addDays(w, 7)) {
     const end = addDays(w, 6), list = activities.filter(a => a.start.slice(0, 10) >= w && a.start.slice(0, 10) <= end);
     const row = { w, end, running: end > to, low: 0, mid: 0, high: 0 };
-    for (const k of SPORTS) row[k] = 0;
-    for (const k of BIKES) row[k] = 0; // Höhenmeter
+    row.hours = Object.fromEntries([...names, OTHER].map(k => [k, 0]));
+    row.climb = Object.fromEntries(BIKES.map(k => [k, 0]));
     for (const a of list) {
-      const s = sport(a);
-      row[s] += (a.dur || 0) / 3600;
-      if (s === 'Rad') row[bike(a)] += a.elev || 0;
-      if (s !== 'Rad' && s !== 'Joggen') continue; // Pulszonen sagen nur bei Ausdauer etwas aus
+      const s = top(a);
+      row.hours[bucket(a, names)] += (a.dur || 0) / 3600;
+      if (s === BIKE) row.climb[BIKES.find(k => matches(a, k)) ?? 'Übriges Rad'] += a.elev || 0;
+      if (s !== BIKE && s !== 'Joggen') continue; // Pulszonen sagen nur bei Ausdauer etwas aus
       const z = a.z || [0, 0, 0, 0, 0];
       row.low += (z[0] + z[1]) / 3600; row.mid += z[2] / 3600; row.high += (z[3] + z[4]) / 3600;
     }
