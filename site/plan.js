@@ -1,14 +1,19 @@
 // Ansicht „Plan“: Fragebogen, Wochenbericht und Trainingsplan. Alles Fremde landet nur als Text im DOM.
 import { OTHER, named, kind } from './sports.js';
-import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels, hoursFor } from './stats.js';
+import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels, hoursFor, betterDay } from './stats.js';
 
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const TIMES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
 const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
+const CLOUD = '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 10.6 3.8 3.8 0 0 0 7 18z" fill="var(--sky-cloud)"/>', SUN = '<circle cx="12" cy="12" r="5" fill="var(--sky-sun)"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="var(--sky-sun)" stroke-width="2" stroke-linecap="round"/>';
+const drops = (d, color) => `<g transform="translate(0 -4)">${CLOUD}</g><path d="${d}" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
+const SKY = { sonne: SUN, wolken: CLOUD, nebel: '<path d="M3 8h18M5 12h14M3 16h18" stroke="var(--sky-cloud)" stroke-width="2.4" stroke-linecap="round"/>', regen: drops('M8 17l-1 4M13 17l-1 4M18 17l-1 4', 'var(--s1)'), schnee: drops('M7 18v.01M12 18v.01M17 18v.01M9.5 21.5v.01M14.5 21.5v.01', 'var(--s1)'), gewitter: drops('M13 15l-3 4h4l-3 4', 'var(--sky-sun)') };
 const full = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
 const time = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 const today = () => iso(new Date());
 
+// Ungespeicherte Eingaben: Dann lädt die Seite nicht von selbst neu.
+export const unsaved = () => busy || feedback || Object.keys(draft || {}).length > 1 || Object.keys(report || {}).length > 1;
 let draft = null, report = null, week = null, note = '', busy = false, feedback = false;
 
 const until = e => e.end && e.end > e.date ? `${short(e.date)} bis ${full(e.end)}` : full(e.date);
@@ -112,6 +117,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       asked('Wie fit möchtest du auf dem Höhepunkt der Saison sein?', 'Gleicher Fitnesswert wie in der Übersicht. Zwischenziele je Wettkampf verteilt Claude.', history, el('div', { className: 'scale levels' }, ...presets), el('div', { className: 'peak' }, slide, read), told),
       asked('Wie viele Stunden pro Woche willst du investieren?', 'Im Schnitt über alle Sportarten. Leer lassen, wenn es offen ist.', el('div', { className: 'count' }, bump('−', -.5, 'Weniger'), hours, bump('+', .5, 'Mehr'), el('span', { textContent: 'Stunden' }))),
       asked('Wie wichtig ist dir der Sport?', 'Hilft beim Abwägen, wenn anderes dazwischenkommt.', el('div', { className: 'scale' }, ...rank)));
+    const zip = el('input', { type: 'text', inputMode: 'numeric', pattern: '[1-9][0-9]{3}', maxLength: 4, placeholder: 'z. B. 8000', value: p.zip ?? '' }); zip.oninput = () => { p.zip = /^[1-9]\d{3}$/.test(zip.value) ? +zip.value : null; };
     const ok = el('input', { type: 'checkbox', required: true, checked: !!t.profile });
     const form = el('form', { className: 'ask' },
       group('Sport und Ziel',
@@ -124,6 +130,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
         date('start', 'Trainingsstart', 'Ab wann der Plan beginnt', true), date('seasonStart', 'Saisonstart', 'Wenn du eine Saison hast'),
         date('seasonEnd', 'Saisonende', 'So lange hältst du die Form'))),
       group('Zeit für Training', el('p', { textContent: 'Wie viel Zeit hast du höchstens pro Tag? Zähle auch die Zeit für andere Sportarten mit.' }), el('div', { className: 'cols seven' }, ...days)),
+      group('Wetter', field('Postleitzahl deines Trainingsorts', zip, 'Schweizer Postleitzahl. Damit legt Claude Einheiten draussen auf Tage mit gutem Wetter.')),
       group('Über dich',
         written(p, 'general', 'Allgemein', 'Weitere Sportarten, feste Verpflichtungen, Ferien und alles, was sonst wichtig ist.', 4),
         written(p, 'level', 'Erfahrung und aktueller Stand', 'Seit wann trainierst du, was klappt gut, was fehlt dir?'),
@@ -219,6 +226,13 @@ export function planView({ data, el, render, send, chart, sportColors }) {
   }
 
   // ---------- Plan ----------
+  const skyIcon = kind => { const i = el('i', { className: 'skyicon' }); i.setAttribute('aria-hidden', 'true'); i.innerHTML = `<svg viewBox="0 0 24 24">${SKY[kind] ?? SKY.wolken}</svg>`; return i; };
+  function skyNote() {
+    const w = data.weather;
+    if (!t.profile.zip) return el('p', { className: 'source', textContent: 'Trage unter „Angaben bearbeiten“ deine Postleitzahl ein, dann steht hier das Wetter, und Claude plant danach.' });
+    if (w && !w.days.length) return el('p', { className: 'source', textContent: `Für die Postleitzahl ${w.zip} hat MeteoSchweiz keine Prognose.` });
+    return el('p', { className: 'source', textContent: w ? `${w.test ? 'Erfundenes Wetter fürs Testkonto' : `Wetter für ${w.place}. Quelle: MeteoSchweiz, Stand ${new Date(w.run).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`}.` : 'Das Wetter ist gerade nicht verfügbar.' });
+  }
   function schedule(plan) {
     const first = monday(today()), starts = [addDays(first, -7), ...plan.weeks.map(w => w.start).filter(w => w >= first)];
     if (!starts.includes(week)) week = starts.includes(first) ? first : starts.at(-1);
@@ -234,10 +248,14 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       const planned = sessions.filter(s => s.date === d), done = data.activities.filter(a => a.start.slice(0, 10) === d);
       const box = el('li', { className: d === today() ? 'today' : '' }, el('b', { textContent: day(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' }) }));
       const list = el('div');
+      const sky = data.weather?.days?.find(x => x.d === d);
+      if (sky) list.append(el('p', { className: `sky ${sky.rate}` }, skyIcon(sky.kind), el('span', { textContent: `${sky.min}° bis ${sky.max}°, ${sky.text}${sky.rain >= .1 ? `, ${sky.rain.toLocaleString('de-DE')} mm` : ''}` })));
       for (const e of during(d, d)) list.append(el('p', { className: e.race ? 'mark race' : 'mark', textContent: e.what }));
       for (const s of planned) {
         const item = el('div', { className: 'session' }, el('strong', { textContent: s.title }), el('span', { textContent: `${s.sport}, ${time(s.minutes)}, ${s.intensity}` }), el('p', { textContent: s.details }));
-        item.style.borderColor = color(s.sport); list.append(item);
+        item.style.borderColor = color(s.sport);
+        const move = done.length ? null : betterDay(s, sessions, data.weather, t.profile.minutes, today());
+        if (move) item.append(el('p', { className: 'move', textContent: `Schlechtes Wetter angesagt. ${!move.d ? 'Trainiere drinnen oder kürzer, einen besseren Tag mit genug Zeit gibt es diese Woche nicht.' : `Besser am ${day(move.d).toLocaleDateString('de-DE', { weekday: 'long' })}${move.swap ? `, im Tausch mit „${move.swap}“` : ''}.`}` })); list.append(item);
       }
       for (const a of done) { const p = el('p', { className: 'done', textContent: `✓ ${a.name || 'Aktivität'}, ${time(Math.round((a.dur || 0) / 60))}` }); p.style.borderColor = color(kind(a)); list.append(p); }
       if (!planned.length && !done.length) list.append(el('p', { className: 'free', textContent: w ? 'Frei' : 'Nichts geplant' }));
@@ -248,7 +266,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     const parts = Object.entries(split).sort((a, b) => b[1] - a[1]), bar = el('div', { className: 'split' }, ...parts.map(([k, m]) => Object.assign(el('i'), { style: `flex:${m} 0 0;background:${color(k)}` })));
     const legend = el('div', { className: 'legend' }, ...parts.map(([k, m]) => el('span', {}, Object.assign(el('i', { className: 'box' }), { style: `background:${color(k)}` }), `${k} ${time(m)}`)));
     return el('section', { className: 'wide' }, el('h2', { textContent: `Woche vom ${short(week)} bis ${short(addDays(week, 6))}` }), strip,
-      el('p', { textContent: [w?.focus, total ? `${time(total)} geplant` : null].filter(Boolean).join('. ') }), parts.length ? bar : null, parts.length ? legend : null, el('ol', { className: 'days' }, ...rows));
+      el('p', { textContent: [w?.focus, total ? `${time(total)} geplant` : null].filter(Boolean).join('. ') }), parts.length ? bar : null, parts.length ? legend : null, el('ol', { className: 'days' }, ...rows), skyNote());
   }
 
   const out = [], open = reportWeek(t, today());

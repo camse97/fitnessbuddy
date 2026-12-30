@@ -56,6 +56,9 @@ und Woche) bis Saisonende, prüft ihn gegen die verfügbare Zeit und legt ihn ve
 `plaene` ab. Neu geplant wird in der Nacht auf Montag, nach geänderten Angaben
 und nach einem nachgereichten Wochenbericht, höchstens sechsmal je Person und Tag.
 
+Mit einer Postleitzahl in den Angaben kommt die Neun-Tage-Prognose von MeteoSchweiz dazu
+(`scripts/weather.py`, Open Data ohne Schlüssel, Quelle: MeteoSchweiz).
+
 Nötig sind `DASHBOARD_REFRESH_TOKEN` (siehe oben) und das Secret
 `ANTHROPIC_API_KEY` aus der [Claude Console](https://platform.claude.com/settings/keys).
 Der Schlüssel gilt für alle Personen und wird nach Verbrauch abgerechnet. An

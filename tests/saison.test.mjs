@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { season, loadPerHour, lastYear, peakLevels, addDays } from '../site/stats.js';
-import { named } from '../site/sports.js';
+import { season, loadPerHour, lastYear, peakLevels, addDays, betterDay } from '../site/stats.js';
+import { named, outdoor } from '../site/sports.js';
 
 test('Saison: erst gemacht, dann geplant, dann Ausblick', () => {
   const t = { profile: { start: '2026-12-16' }, plan: { weeks: [{ start: '2026-12-28', sessions: [{ sport: 'Gym', minutes: 60 }, { sport: 'Gravel', minutes: 90 }] }], outlook: [{ start: '2027-01-04', sports: [{ sport: 'Gravel', minutes: 120 }] }] } };
@@ -24,4 +24,13 @@ test('Stufen richten sich nach dem Höchstwert des letzten Jahres', () => {
 test('Höchstwert zählt nur das letzte Jahr und nennt die Stunden davor', () => {
   const a = Array.from({ length: 420 }, (_, i) => ({ start: addDays('2026-12-30', -i) + ' 08:00:00', dur: 3600, load: i > 380 ? 120 : i > 100 && i < 200 ? 120 : 40 })), y = lastYear(a, '2026-12-30');
   assert.equal(y.curve.length, 365); assert.equal(y.at, addDays('2026-12-30', -101)); assert.equal(y.hours, 7); assert.ok(y.now < y.best);
+});
+test('Schlechtes Wetter: guter Tag derselben Woche, frei oder im Tausch', () => {
+  const s = { date: '2026-12-31', sport: 'Gravel', title: 'Lang', details: '', minutes: 120 }, gym = { date: '2027-01-02', sport: 'Gym', title: 'Kraft', details: '', minutes: 60 };
+  const weather = { days: [{ d: '2026-12-31', rate: 'schlecht' }, { d: '2027-01-01', rate: 'mittel' }, { d: '2027-01-02', rate: 'gut' }, { d: '2027-01-04', rate: 'gut' }] }, at = (list, m) => betterDay(s, list, weather, m, '2026-12-30');
+  assert.deepEqual(at([s], [0, 0, 0, 120, 0, 240, 0]), { d: '2027-01-02' });
+  assert.deepEqual(at([s, gym], [0, 0, 0, 120, 0, 240, 0]), { d: '2027-01-02', swap: 'Kraft' });
+  assert.deepEqual(at([s], [240, 0, 0, 120, 0, 60, 0]), {});
+  assert.equal(betterDay({ ...s, title: 'Rolle locker' }, [s], weather, Array(7).fill(240), '2026-12-30'), null);
+  assert.equal(outdoor(gym), false); assert.equal(outdoor(s), true);
 });

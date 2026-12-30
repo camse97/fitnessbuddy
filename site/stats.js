@@ -1,5 +1,5 @@
 // Reine Berechnungen ohne DOM, damit sie testbar bleiben.
-import { BIKE, OTHER, bucket, kind, matches, top, named } from './sports.js';
+import { BIKE, OTHER, bucket, kind, matches, top, named, outdoor } from './sports.js';
 export const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 export const day = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n); return iso(x); };
@@ -200,6 +200,17 @@ export function lastYear(activities, today) {
 export function hoursFor(goal, now, days, perHour) {
   const stays = Math.exp(-days / 42);
   return perHour && days > 0 ? Math.max(0, (goal - now * stays) / (1 - stays) * 7 / perHour) : null;
+}
+
+// Einheit draussen an einem schlechten Tag: ein guter Tag derselben Woche mit genug Zeit, frei oder zum Tauschen mit einer Einheit drinnen.
+export function betterDay(session, sessions, weather, minutes, today) {
+  const rate = d => weather?.days?.find(x => x.d === d)?.rate;
+  if (session.date < today || rate(session.date) !== 'schlecht' || !outdoor(session)) return null;
+  const free = d => minutes[(day(d).getDay() + 6) % 7], of = d => sessions.filter(s => s.date === d), sum = list => list.reduce((n, s) => n + s.minutes, 0), from = monday(session.date);
+  const good = range(from, addDays(from, 6)).filter(d => d >= today && rate(d) === 'gut' && free(d) >= session.minutes), rest = sum(of(session.date)) - session.minutes;
+  const empty = good.find(d => !of(d).length); if (empty) return { d: empty };
+  const swap = good.find(d => !of(d).some(outdoor) && sum(of(d)) + rest <= free(session.date));
+  return swap ? { d: swap, swap: of(swap)[0].title } : {};
 }
 
 // Wählbare Spitzenwerte: der Massstab ist der Höchstwert des letzten Jahres, nicht der heutige Stand.

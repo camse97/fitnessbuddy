@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 import plan
+import weather
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data.enc.json"
@@ -246,7 +247,17 @@ def save_state(slot, state, key):
     (STATE / f"{slot}.json").write_text(json.dumps(seal(state, key)))
 
 
-def training(slot, key, data, sent, api_key, ask):
+def add_weather(slot, state, data, sky):
+    """Prognose für die Postleitzahl aus den Angaben. Ohne sie läuft alles weiter wie bisher."""
+    if not (code := (state.get("profile") or {}).get("zip")):
+        return
+    try:
+        data["weather"] = sky(code) or {"zip": code, "days": []}
+    except Exception as exc:
+        print(f"::warning::Person {slot}: Wetter nicht verfügbar ({type(exc).__name__})")
+
+
+def training(slot, key, data, sent, api_key, ask, sky=weather.forecast):
     """Übernimmt eine Sendung aus dem Browser, plant bei Bedarf neu und liefert den Stand fürs Dashboard."""
     state, today = load_state(slot, key), dt.date.today()
     before, problem = json.dumps(state), None
@@ -254,6 +265,8 @@ def training(slot, key, data, sent, api_key, ask):
         if sent:
             plan.apply_update(state, sent)
             save_state(slot, state, key)  # Eingaben überstehen auch einen Absturz beim Planen
+        data.pop("weather", None)
+        add_weather(slot, state, data, sky)
         if plan.due(state, today):
             plan.make(state, data, today, api_key, ask)
             print(f"Person {slot}: neuer Trainingsplan")

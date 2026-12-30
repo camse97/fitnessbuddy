@@ -37,6 +37,10 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
       - run: node --test tests/*.test.mjs
+      # Prüft nach Codeänderungen, ob das Format von MeteoSchweiz noch passt (Bern als Beispiel).
+      - run: python scripts/weather.py 3000
+        if: github.event_name == 'push'
+        continue-on-error: true
       - id: sync
         run: python scripts/sync.py
         env:

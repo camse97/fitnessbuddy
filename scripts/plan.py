@@ -62,7 +62,7 @@ def clean_profile(raw):
     profile["minutes"] = [number(m, 0, 600) or 0 for m in (hours + [0] * 7)[:7]]
     profile["races"], profile["dates"] = clean_events(raw.get("races")), clean_events(raw.get("dates"))
     profile["born"] = number(raw.get("born"), 1900, 2100)
-    profile |= {"peak": number(raw.get("peak"), 10, 400), "hours": decimal(raw.get("hours"), 1, 40), "priority": number(raw.get("priority"), 1, 5)}
+    profile |= {"peak": number(raw.get("peak"), 10, 400), "hours": decimal(raw.get("hours"), 1, 40), "priority": number(raw.get("priority"), 1, 5), "zip": number(raw.get("zip"), 1000, 9999)}
     if not (profile["sport"] and profile["goal"] and profile["start"] and any(profile["minutes"])):
         raise PlanError("Die Angaben sind unvollständig.")
     if profile["seasonStart"] and profile["seasonEnd"] and profile["seasonEnd"] < profile["seasonStart"]:
@@ -261,6 +261,7 @@ So planst du:
 - Nutze bewährte Trainingslehre der jeweiligen Sportart, etwa Periodisierung, Entlastungswochen, überwiegend lockere Ausdauer, spezifische Einheiten näher am Ziel und Tapering.
 - Gehe vom tatsächlichen Umfang der letzten Wochen aus, nicht vom Wunsch, und steigere schrittweise. Sind die Daten dünn, plane vorsichtig und sage es.
 - Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist: Umfang braucht einen Grund, etwa den gewünschten Höhepunkt. Plane mindestens einen Ruhetag pro Woche.
+- wetter ist die Prognose von MeteoSchweiz am Trainingsort. Lege Einheiten draussen, vor allem lange und harte, auf Tage mit eignung_draussen gut und meide schlecht. An schlechten Tagen passen Kraft, Rolle oder ein Ruhetag. Zeit pro Tag, Erholung zwischen harten Einheiten und der Aufbau zum Ziel gehen vor. Nach etwa fünf Tagen ist die Prognose unsicher, für Tage ohne Prognose triffst du keine Aussage zum Wetter.
 - Berücksichtige die bevorzugten Sportarten und ihre gewünschte Häufigkeit, soweit sie zum Ziel, zur Zeit und zur Erholung passen.
 - Weitere Sportarten und Verpflichtungen zählen zur Belastung. Plane regelmässige Termine der Person als Einheit ein.
 - Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Verpasste einzelne Einheiten werden nicht nachgeholt.
@@ -377,6 +378,7 @@ def question(state, data, today):
         "bisherige_ziele": state.get("targets") or None,
         "ausblick_wochen": outlook_weeks(profile, today),
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
+        "wetter": [{"datum": x["d"], "wetter": x["text"], "hoechstens_grad": x["max"], "mindestens_grad": x["min"], "niederschlag_mm": x["rain"], "eignung_draussen": x["rate"]} for x in (data.get("weather") or {}).get("days", [])] or None,
         "bevorzugte_sportarten": [
             {"sportart": s["sport"], "wunsch": f"{s['times']}-mal {SPANS[s['days']]}" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
         ],

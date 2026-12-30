@@ -15,7 +15,13 @@ const save = state => { memory = state; box.set(STATE, JSON.stringify(state)); }
 export function testData(now = new Date()) {
   const state = load();
   if (state.plan && state.plan.from < monday(iso(now))) { makePlan(state, now); save(state); } // neue Woche, neuer Plan
-  return { ...demoData(), demo: false, test: true, guest: true, name: 'Testperson', training: state };
+  return { ...demoData(), demo: false, test: true, guest: true, name: 'Testperson', training: state, ...(state.profile?.zip ? { weather: testWeather(state.profile.zip, iso(now)) } : {}) };
+}
+
+// Erfundenes Wetter für neun Tage
+function testWeather(zip, today) {
+  const kinds = [['wolken', 'teilweise sonnig', 0, 'gut'], ['regen', 'zeitweise Regen', 6.2, 'schlecht'], ['sonne', 'sonnig', 0, 'gut'], ['schnee', 'einzelne Schneeschauer', 1.4, 'mittel'], ['regen', 'anhaltender Regen', 12.5, 'schlecht'], ['nebel', 'Hochnebel', 0, 'gut'], ['gewitter', 'gewitterhaft', 5, 'schlecht']];
+  return { zip, test: true, days: Array.from({ length: 9 }, (_, i) => { const d = addDays(today, i), [kind, text, rain, rate] = kinds[day(d).getDate() % 7]; return { d, kind, text, rain, rate, min: -1 + i % 3, max: 4 + i % 4 }; }) };
 }
 
 // Übernimmt eine Eingabe so, wie es der Ablauf bei echten Personen tut.

@@ -164,3 +164,7 @@ export function named(text) {
   const hit = [[/enduro/i, 'Enduro'], [/mountain|mtb/i, 'Mountainbike'], [/gravel/i, 'Gravel'], [/rennrad/i, 'Rennrad'], [/rad|velo|bike/i, BIKE], [/jogg|lauf/i, 'Joggen']].find(([test]) => test.test(text));
   return hit ? hit[1] : text;
 }
+
+// Findet eine geplante Einheit draussen statt? Titel und Beschreibung verraten Training auf der Rolle.
+const INSIDE = new Set(['Indoor-Rad', 'Laufband', 'Kletterhalle', 'Bouldern']), OUTSIDE = new Set(GROUPS.filter(g => ['Rad', 'Laufen', 'Gehen und Berge', 'Winter'].includes(g.name)).flatMap(g => g.sports).filter(s => !INSIDE.has(s)));
+export const outdoor = s => OUTSIDE.has(named(s.sport)) && !/\b(rolle|rollentrainer|indoor|laufband|zwift|ergometer)\b/i.test(`${s.sport} ${s.title} ${s.details}`);

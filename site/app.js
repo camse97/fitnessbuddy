@@ -1,7 +1,7 @@
 import { demoData } from './demo.js';
 import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, hourSports, headline, openGoals, range, reportWeek } from './stats.js';
 import { testReset, testData, testSend } from './testkonto.js';
-import { planView } from './plan.js';
+import { planView, unsaved } from './plan.js';
 import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
 
 const $ = id => document.getElementById(id);
@@ -522,7 +522,7 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
 // Der Browser behält Dateien einige Minuten. Ist eine neuere Version online, einmal neu laden.
 const version = new URL(import.meta.url).searchParams.get('v');
 async function newest() {
-  if (!version || editing || location.hash === '#plan' || document.querySelector('dialog')) return;
+  if (!version || editing || unsaved() || document.querySelector('dialog')) return;
   const now = await fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').catch(() => '');
   try { if (now && now !== version && sessionStorage.version !== now) { sessionStorage.version = now; location.reload(); } } catch { /* privat */ }
 }
@@ -550,7 +550,7 @@ try {
 $('refresh').onclick = refresh;
 $('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
 $('logout').onclick = async () => { waiting.set(null); await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
-addEventListener('hashchange', render);
+addEventListener('hashchange', () => { render(); newest(); }); addEventListener('focus', newest);
 render();
 newest();
 boot();
