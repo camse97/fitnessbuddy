@@ -1,5 +1,5 @@
 // Reine Berechnungen ohne DOM, damit sie testbar bleiben.
-import { BIKE, OTHER, bucket, matches, top } from './sports.js';
+import { BIKE, OTHER, bucket, kind, matches, top } from './sports.js';
 export const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 export const day = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n); return iso(x); };
@@ -62,11 +62,11 @@ export function fitness(activities, to) {
   });
 }
 
-// Je Woche: Stunden nach `names` und „Anderes“, Höhenmeter je Radart, Stunden je Pulsbereich.
-export function weeks(activities, from, to, names = []) {
+// Je Woche oder bei `step` 1 je Tag: Stunden nach `names` und „Anderes“, Höhenmeter je Radart, Stunden je Pulsbereich.
+export function weeks(activities, from, to, names = [], step = 7) {
   const out = [];
-  for (let w = monday(from); w <= to; w = addDays(w, 7)) {
-    const end = addDays(w, 6), list = activities.filter(a => a.start.slice(0, 10) >= w && a.start.slice(0, 10) <= end);
+  for (let w = step === 7 ? monday(from) : from; w <= to; w = addDays(w, step)) {
+    const end = addDays(w, step - 1), list = activities.filter(a => a.start.slice(0, 10) >= w && a.start.slice(0, 10) <= end);
     const row = { w, end, running: end > to, low: 0, mid: 0, high: 0 };
     row.hours = Object.fromEntries([...names, OTHER].map(k => [k, 0]));
     row.climb = Object.fromEntries(BIKES.map(k => [k, 0]));
@@ -102,6 +102,48 @@ export function advice(data, fit, today) {
   const bad = signals.filter(x => x.bad).length;
   const title = !signals.some(x => x.name !== 'Belastung') ? 'Keine aktuellen Erholungswerte' : bad === 0 ? 'Bereit für eine harte Einheit' : bad === 1 ? 'Heute besser locker trainieren' : 'Heute ist Erholung dran';
   return { title, signals };
+}
+
+// Überschrift des Tages: erledigte Einheit, sonst Plan, sonst offene Ziele, jeweils abgeglichen mit der Erholung.
+export function headline({ signals, goals, training, activities, today }) {
+  const bad = signals.filter(s => s.bad), rested = signals.some(s => s.name !== 'Belastung');
+  const time = min => min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`;
+  const why = bad.map(s => ({ HRV: 'Deine HRV liegt unter dem Normalbereich.', Ruhepuls: 'Dein Ruhepuls ist erhöht.', Schlaf: parseInt(s.value) < 6 ? 'Du hast weniger als 6 Stunden geschlafen.' : 'Dein Schlafwert war niedrig.', Belastung: 'Deine letzte Woche war sehr belastend.' })[s.name]).join(' ');
+  const load = signals.find(s => s.name === 'Belastung');
+  const state = bad.length ? why : !rested ? 'Von letzter Nacht fehlen noch Werte.' : load && parseInt(load.value) < 80 ? 'Du bist gut erholt und hast zuletzt wenig trainiert.' : 'Du bist gut erholt.';
+  const planned = (training?.plan?.weeks || []).flatMap(w => w.sessions), at = d => planned.filter(s => s.date === d);
+  const about = s => `${s.title}, ${time(s.minutes)} ${s.sport}`;
+  const tomorrow = at(addDays(today, 1))[0], ahead = tomorrow ? ` Morgen: ${about(tomorrow)}.` : '';
+
+  const done = activities.filter(a => a.start.slice(0, 10) === today && (a.dur || 0) >= MIN_SECONDS);
+  if (done.length) return { title: done.length > 1 ? `${done.length} Einheiten geschafft` : `${kind(done[0]) === OTHER ? 'Training' : kind(done[0])} geschafft`, text: `Heute ${time(Math.round(done.reduce((n, a) => n + a.dur, 0) / 60))} trainiert.${ahead}` };
+
+  const now = at(today)[0];
+  if (now) {
+    if (bad.length > 1) return { title: 'Heute besser ausruhen', text: `${why} Geplant wäre: ${about(now)}.` };
+    if (bad.length && ['Hart', 'Mittel', 'Kraft'].includes(now.intensity)) return { title: 'Heute locker statt hart', text: `${why} Geplant wäre: ${about(now)}.` };
+    return { title: `Heute: ${now.title.length <= 38 ? now.title : now.sport}`, text: `Geplant: ${time(now.minutes)} ${now.sport}, ${now.intensity.toLowerCase()}. ${state}` };
+  }
+  if (bad.length > 1) return { title: 'Heute ist Erholung dran', text: why };
+  if (planned.some(s => s.date > today) && planned.some(s => s.date < today)) return { title: 'Heute ist trainingsfrei', text: `${state}${ahead}` };
+  if (bad.length) return { title: 'Heute besser locker trainieren', text: why };
+
+  // Ohne Plan: die offene Sportart, die gemessen am eigenen Ziel am längsten her ist.
+  const soon = goals.filter(g => g.times && g.days <= 14), since = g => g.last ? (day(today) - day(g.last)) / 864e5 * g.times / g.days : Infinity;
+  const next = soon.filter(g => g.open).sort((a, b) => since(b) - since(a))[0];
+  if (next) return { title: `Heute passt ${next.sport}`, text: `${next.days === 7 ? 'Diese Woche' : 'In 2 Wochen'} noch ${next.open}× offen. ${state}` };
+  if (soon.length) return { title: 'Wochenziele erreicht', text: `${state}${rested ? ' Was jetzt noch kommt, ist Zugabe.' : ''}` };
+  return rested ? { title: 'Bereit für eine harte Einheit', text: state } : { title: 'Noch keine Werte von heute', text: 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.' };
+}
+
+// Welche Ziele noch offen sind: zuerst die der Woche, dann Monat, dann Jahr.
+export function openGoals(list) {
+  if (!list.length) return 'Deine Sportarten';
+  for (const [test, name] of [[d => d <= 14, 'Noch offen'], [d => d === 30, 'Diesen Monat noch offen'], [d => d === 365, 'Dieses Jahr noch offen']]) {
+    const open = list.filter(r => test(r.days) && r.open);
+    if (open.length) return `${name}: ${open.map(r => `${r.open}× ${r.sport}`).join(', ')}`;
+  }
+  return 'Alle Ziele erreicht';
 }
 
 // Woche (Montag), für die ein Bericht fehlt: sonntags die laufende, bis Mittwoch noch die letzte.

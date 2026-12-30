@@ -1,5 +1,5 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, range, reportWeek } from './stats.js';
+import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, headline, openGoals, range, reportWeek } from './stats.js';
 import { testReset, testData, testSend } from './testkonto.js';
 import { planView } from './plan.js';
 import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
@@ -31,15 +31,14 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
-function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide }) {
-  const box = el('section', { className: wide ? 'wide' : '' }, el('h2', { textContent: title }), el('p', { textContent: note }));
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control }) {
+  // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
+  const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
   const all = series.flatMap(s => s.vals).filter(v => v != null);
-  if (!all.length) { box.append(el('p', { textContent: 'Für diesen Zeitraum liefert Garmin hier keine Werte.' })); return box; }
+  if (!all.length) { box.append(el('p', { className: 'empty', textContent: 'Für diesen Zeitraum gibt es hier keine Werte.' }), el('div')); return box; }
   if (series.length > 1 || band) {
-    const lg = el('div', { className: 'legend' });
     for (const s of series) { const i = el('i', { className: bars ? 'box' : '' }); i.style.background = s.color; lg.append(el('span', {}, i, s.name)); }
     if (band) { const i = el('i', { className: 'box' }); i.style.background = 'var(--grid)'; lg.append(el('span', {}, i, band.name)); }
-    box.append(lg);
   }
   const g = svg('svg', { class: 'chart', tabindex: 0, role: 'img', 'aria-label': `${title}. Werte stehen in der Tabelle darunter.` });
   const sum = i => series.reduce((t, s) => t + (s.vals[i] || 0), 0);
@@ -116,6 +115,35 @@ function table(head, rows) {
     el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map((t, i) => { const c = el('td', { textContent: t }); c.dataset.l = head[i]; return c; })))));
 }
 
+// ---------- Zeitraum: für alle Diagramme oder je Diagramm ----------
+const PERIODS = [[7, '1 W', '1 Woche'], [14, '2 W', '2 Wochen'], [30, '1 M', '1 Monat'], [91, '3 M', '3 Monate'], [182, '6 M', '6 Monate'], [365, '1 J', '1 Jahr']];
+let own = {}; // Diagramm → eigener Zeitraum
+const known = n => PERIODS.some(p => p[0] === n);
+function keepPeriods() { try { localStorage.fitnessbudyDays = days; localStorage.fitnessbudyOwn = JSON.stringify(own); } catch { /* privat */ } }
+function widget(key, build) {
+  const make = () => {
+    const now = own[key] ?? days, control = el('div', { className: 'periods' });
+    control.setAttribute('role', 'group');
+    const opts = build(now); control.setAttribute('aria-label', `Zeitraum für ${opts.title}`);
+    const box = chart({ ...opts, control });
+    control.append(...PERIODS.map(([n, text, name]) => {
+      const b = el('button', { type: 'button', textContent: text, title: name, onclick: () => {
+        own[key] = n; keepPeriods(); $('tip').hidden = true;
+        const g = box.querySelector('svg.chart'); if (g) sizes.unobserve(g);
+        const next = make(); box.replaceWith(next); next.querySelector('.periods [aria-pressed=true]').focus({ preventScroll: true }); showRanges();
+      } });
+      b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', n === now); return b;
+    }));
+    return box;
+  };
+  return make();
+}
+function showRanges() {
+  const name = location.hash.slice(1), list = name === 'aktivitaeten';
+  $('ranges').querySelector('span').textContent = list ? 'Zeitraum' : 'Alle Diagramme';
+  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days && (list || !Object.values(own).some(n => n !== days))));
+}
+
 // ---------- Ansichten ----------
 function todayBox() {
   const r = data.days.find(x => x.d === today()) || {};
@@ -126,18 +154,17 @@ function todayBox() {
     tile('Kalorienverbrauch', r.kcal == null ? '–' : `${nf(r.kcal)} kcal`, r.kcal ? (r.active || 0) / r.kcal : null, r.kcal == null ? 'Heute noch nicht synchronisiert' : `davon ${nf(r.active)} kcal durch Bewegung`)));
 }
 // Über drei Monate hinaus wären Tagesbalken zu schmal: dann ein Balken je Woche mit Tagesschnitt.
-function dailyCharts() {
-  const weekly = days > 91, by = new Map(data.days.map(r => [r.d, r]));
-  const x = weekly ? weeks([], from(), today()).map(r => r.w) : range(from(), today());
+function dailyChart(kind, n) {
+  const weekly = n > 91, by = new Map(data.days.map(r => [r.d, r]));
+  const x = weekly ? weeks([], from(n), today()).map(r => r.w) : range(from(n), today());
   const value = key => x.map(d => weekly ? mean(range(d, addDays(d, 6)).filter(k => k < today()).map(k => by.get(k)?.[key])) : by.get(d)?.[key] ?? null);
-  const full = key => mean(range(from(), addDays(today(), -1)).map(d => by.get(d)?.[key]));
+  const full = key => mean(range(from(n), addDays(today(), -1)).map(d => by.get(d)?.[key]));
   const base = { x, bars: true, label: weekly ? d => 'ab ' + short(d) : short }, per = weekly ? 'Tagesschnitt je Woche. ' : '';
   const kcal = value('kcal'), active = value('active');
-  return [
-    chart({ ...base, title: 'Schritte pro Tag', note: `${per}Im Schnitt ${nf(full('steps'))} Schritte, ohne heute.`, series: [{ name: 'Schritte', color: COLORS[0], vals: value('steps') }] }),
-    chart({ ...base, title: 'Kalorienverbrauch pro Tag', note: `${per}Im Schnitt ${nf(full('kcal'))} kcal, davon ${nf(full('active'))} durch Bewegung.`, unit: ' kcal',
-      series: [{ name: 'Ruheverbrauch', color: COLORS[0], vals: kcal.map((k, i) => k == null ? null : k - (active[i] || 0)) }, { name: 'Bewegung', color: COLORS[1], vals: active }] }),
-  ];
+  return kind === 'steps'
+    ? { ...base, title: 'Schritte pro Tag', note: `${per}Im Schnitt ${nf(full('steps'))} Schritte, ohne heute.`, series: [{ name: 'Schritte', color: COLORS[0], vals: value('steps') }] }
+    : { ...base, title: 'Kalorienverbrauch pro Tag', note: `${per}Im Schnitt ${nf(full('kcal'))} kcal, davon ${nf(full('active'))} durch Bewegung.`, unit: ' kcal',
+      series: [{ name: 'Ruheverbrauch', color: COLORS[0], vals: kcal.map((k, i) => k == null ? null : k - (active[i] || 0)) }, { name: 'Bewegung', color: COLORS[1], vals: active }] };
 }
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
 const stack = (rows, part, keys) => keys.map((k, i) => ({ name: k, color: k === OTHER ? 'var(--axis)' : COLORS[i], vals: rows.map(r => r[part][k]) })).filter(s => s.vals.some(v => v > 0));
@@ -227,59 +254,70 @@ function rhythmBox() {
   const first = isNew();
   if (first) editing ??= ownRhythm(data.activities, today());
   if (editing) return prefsForm(first);
-  const list = rhythm(data.activities, today(), goals().filter(g => g.times)), soon = list.filter(r => r.days <= 14), due = soon.filter(r => r.open);
+  const list = rhythm(data.activities, today(), goals().filter(g => g.times));
   const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
   const span = { 7: 'diese Woche', 14: 'letzte 14 Tage', 30: 'diesen Monat', 365: 'dieses Jahr' };
   const rows = list.map(r => {
     const bar = el('span', { className: 'steps' }, ...(r.times > 12 ? [Object.assign(el('i', { className: 'on' }), { style: `flex:0 0 ${Math.min(100, r.done / r.times * 100)}%` })] : Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' }))));
     if (r.times > 12) bar.classList.add('full');
     return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
-      el('span', { textContent: `${span[r.days]}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
+      el('span', { textContent: `${span[r.days]} ${r.open ? `noch ${r.open}× offen` : 'erreicht'}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
       el('small', { textContent: r.days === 365 ? `Letzte 12 Monate: ${nf(r.average)}` : `Schnitt über 8 Wochen: ${nf(r.average, 1)}${r.days === 30 ? ' pro Monat' : ''}` }));
   });
   const free = goals().filter(g => !g.times).map(g => g.sport);
-  return el('section', { className: 'wide' }, el('h2', { textContent: due.length ? `Noch offen: ${due.map(r => `${r.open}× ${r.sport}`).join(', ')}` : soon.length ? 'Dein Rhythmus ist erfüllt' : 'Deine Sportarten' }),
-    el('p', { textContent: `Ziele zählen je Kalenderwoche, Monat oder Kalenderjahr, Zweiwochenziele über die letzten 14 Tage. Einheiten ab 15 Minuten zählen.${free.length ? ` Ohne Ziel: ${free.join(', ')}.` : ''}` }), el('ul', { className: 'rhythm' }, ...rows),
+  return el('section', { className: 'wide' }, el('h2', { textContent: openGoals(list) }),
+    free.length ? el('p', { textContent: `Ohne Ziel: ${free.join(', ')}` }) : null, el('ul', { className: 'rhythm' }, ...rows),
     el('div', { className: 'weeknav' }, editButton(), savedNote()));
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
-const from = () => addDays(today(), 1 - days);
+const from = (n = days) => addDays(today(), 1 - n);
 const views = {
   uebersicht() {
-    const f = fit.filter(r => r.d >= from()), mine = goals().map(g => g.sport), w = weeks(data.activities, from(), today(), mine), lab = d => 'ab ' + short(d), x = w.map(r => r.w);
-    const out = [];
-    if (f.length) {
-      const a = f[0].fit, b = f.at(-1).fit, diff = b - a;
-      const form = f.at(-1).form;
-      out.push(chart({ wide: true, title: `Deine Fitness ist ${Math.abs(diff) < 1.5 ? 'stabil geblieben' : diff > 0 ? 'gestiegen' : 'gesunken'}`,
-        note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt. Krafttraining zählt hier eher zu wenig, weil Garmin die Belastung aus dem Puls ableitet.`,
-        x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] }));
-    } else out.push(chart({ wide: true, title: 'Fitness', note: '', x: [], series: [] }));
-    const full = w.filter(r => !r.running), hours = mean(full.map(r => Object.values(r.hours).reduce((t, h) => t + h, 0)));
-    out.push(chart({ title: 'Stunden pro Woche', note: `Im Schnitt ${nf(hours, 1)} Stunden. Die laufende Woche ist noch nicht vollständig.`, x, label: lab, bars: true, digits: 1, unit: ' h',
-      series: stack(w, 'hours', [...mine, OTHER]) }));
-    const riding = w.some(r => BIKES.some(k => r.climb[k] > 0));
-    const climb = mean(full.map(r => BIKES.reduce((t, k) => t + r.climb[k], 0)));
-    if (riding) out.push(chart({ title: 'Höhenmeter auf dem Rad', note: `Pro Woche, im Schnitt ${nf(climb)} m.`, x, label: lab, bars: true, unit: ' m', series: stack(w, 'climb', BIKES) }));
-    const z = k => w.reduce((t, r) => t + r[k], 0), total = z('low') + z('mid') + z('high'), low = total ? z('low') / total * 100 : null;
-    out.push(chart({ title: low == null ? 'Intensität' : `${nf(low)} % im lockeren Bereich`, note: 'Zeit in Pulszonen pro Woche, nur Rad und Joggen. Für Ausdauer gilt rund 80 % locker als bewährte Orientierung.', x, label: lab, bars: true, digits: 1, unit: ' h',
-      series: [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) }));
-    out.push(...dailyCharts());
-    const v = data.vo2.filter(r => r.v != null && r.d >= from());
-    out.push(chart({ title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.' + (v.length ? ` Sie ändert sich nur nach passenden Einheiten, zuletzt am ${short(v.at(-1).d)}` : ''), x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] }));
+    const mine = goals().map(g => g.sport);
+    // Bis einen Monat ein Balken je Tag, darüber je Woche.
+    const bars = n => { const daily = n <= 30, w = weeks(data.activities, from(n), today(), mine, daily ? 1 : 7); return { daily, w, base: { x: w.map(r => r.w), label: daily ? short : d => 'ab ' + short(d), bars: true } }; };
+    const amount = (daily, w, value, digits, unit) => { const all = w.map(value), sum = all.reduce((t, v) => t + v, 0); return daily ? `Zusammen ${nf(sum, digits)} ${unit}.` : `Im Schnitt ${nf(mean(w.filter(r => !r.running).map(value)), digits)} ${unit}, ohne die laufende Woche.`; };
+    const total = part => r => Object.values(r[part]).reduce((t, v) => t + v, 0);
+    const out = [widget('fitness', n => {
+      const f = fit.filter(r => r.d >= from(n)); if (!f.length) return { wide: true, title: 'Fitness', note: '', x: [], series: [] };
+      const a = f[0].fit, b = f.at(-1).fit, diff = b - a, form = f.at(-1).form;
+      return { wide: true, title: `Deine Fitness ist ${Math.abs(diff) < 1.5 ? 'stabil geblieben' : diff > 0 ? 'gestiegen' : 'gesunken'}`,
+        note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt.`,
+        x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] };
+    }), widget('hours', n => {
+      const { daily, w, base } = bars(n);
+      return { ...base, title: `Stunden pro ${daily ? 'Tag' : 'Woche'}`, note: amount(daily, w, total('hours'), 1, 'Stunden'), digits: 1, unit: ' h', series: stack(w, 'hours', [...mine, OTHER]) };
+    })];
+    if (data.activities.some(a => top(a) === BIKE && a.elev > 0)) out.push(widget('climb', n => {
+      const { daily, w, base } = bars(n);
+      return { ...base, title: 'Höhenmeter auf dem Rad', note: `Pro ${daily ? 'Tag' : 'Woche'}. ${amount(daily, w, total('climb'), 0, 'm')}`, unit: ' m', series: stack(w, 'climb', BIKES) };
+    }));
+    out.push(widget('zones', n => {
+      const { daily, w, base } = bars(n), z = k => w.reduce((t, r) => t + r[k], 0), all = z('low') + z('mid') + z('high');
+      return { ...base, title: all ? `${nf(z('low') / all * 100)} % im lockeren Bereich` : 'Intensität', note: `Zeit in Pulszonen pro ${daily ? 'Tag' : 'Woche'}, nur Rad und Joggen. Gut sind rund 80 % locker.`, digits: 1, unit: ' h',
+        series: all ? [['Locker (Z1–2)', 'low', 'var(--s1)'], ['Mittel (Z3)', 'mid', 'var(--s3)'], ['Hart (Z4–5)', 'high', 'var(--s2)']].map(([name, k, color]) => ({ name, color, vals: w.map(r => r[k]) })) : [] };
+    }), widget('steps', n => dailyChart('steps', n)), widget('kcal', n => dailyChart('kcal', n)), widget('vo2', n => {
+      const v = data.vo2.filter(r => r.v != null && r.d >= from(n));
+      return { title: 'VO₂max', note: 'Garmins Schätzung deiner maximalen Sauerstoffaufnahme.' + (v.length ? ` Zuletzt am ${short(v.at(-1).d)}` : ''), x: v.map(r => r.d), digits: 1, series: [{ name: 'VO₂max', color: 'var(--s1)', vals: v.map(r => r.v) }] };
+    }));
     return out;
   },
   erholung() {
-    const x = range(from(), today()), out = [];
-    out.push(chart({ wide: true, title: 'Herzfrequenzvariabilität', note: 'Nächtlicher Wert im 7-Tage-Mittel. Bleibt er unter deinem Normalbereich, fehlt meist Erholung.', x, unit: ' ms',
-      band: { name: 'Normalbereich', lo: col(data.hrv, 'low', x), hi: col(data.hrv, 'high', x) }, series: [{ name: 'HRV', color: 'var(--s1)', vals: smooth(col(data.hrv, 'avg', x)) }] }));
-    out.push(chart({ title: 'Ruhepuls', note: '7-Tage-Mittel. Ein sinkender Trend spricht für bessere Ausdauer.', x, unit: ' bpm', series: [{ name: 'Ruhepuls', color: 'var(--s1)', vals: smooth(col(data.days, 'rhr', x)) }] }));
-    const hours = col(data.sleep, 'total', x).map(v => v == null ? null : v / 3600);
-    out.push(chart({ title: `${nf(mean(hours), 1)} Stunden Schlaf im Schnitt`, note: '7-Tage-Mittel der Schlafdauer.', x, digits: 1, unit: ' h', series: [{ name: 'Schlaf', color: 'var(--s1)', vals: smooth(hours) }] }));
-    out.push(chart({ title: 'Stress im Alltag', note: 'Garmins Stresswert von 0 bis 100, 7-Tage-Mittel.', x, zero: true, series: [{ name: 'Stress', color: 'var(--s1)', vals: smooth(col(data.days, 'stress', x)) }] }));
-    out.push(chart({ title: 'Body Battery', note: 'Höchster Wert des Tages, 7-Tage-Mittel.', x, zero: true, series: [{ name: 'Body Battery', color: 'var(--s1)', vals: smooth(col(data.days, 'bb', x)) }] }));
-    return out;
+    // Bis einen Monat die Tageswerte, darüber das 7-Tage-Mittel. Der Vorlauf verhindert eine Lücke am Anfang.
+    const line = (n, rows, field, name, scale = v => v) => {
+      const x = range(from(n), today()), raw = col(rows, field, range(addDays(x[0], -6), today())).map(v => v == null ? null : scale(v));
+      const vals = n <= 30 ? raw.slice(6) : smooth(raw).slice(6);
+      return { x, how: n <= 30 ? 'Tageswerte' : '7-Tage-Mittel', series: [{ name, color: 'var(--s1)', vals, join: n <= 30 }], average: mean(raw.slice(6)) };
+    };
+    const simple = (key, name, text, opts) => widget(key, n => { const { how, average, ...rest } = line(n, data.days, key, name); return { title: name, ...rest, ...opts, note: `${how}. ${text}` }; });
+    return [
+      widget('hrv', n => { const { how, average, ...rest } = line(n, data.hrv, 'avg', 'HRV'); return { ...rest, wide: true, title: 'Herzfrequenzvariabilität', note: `${how} der Nacht. Bleibt die HRV unter deinem Normalbereich, fehlt meist Erholung.`, unit: ' ms', band: { name: 'Normalbereich', lo: col(data.hrv, 'low', rest.x), hi: col(data.hrv, 'high', rest.x) } }; }),
+      simple('rhr', 'Ruhepuls', 'Ein sinkender Trend spricht für bessere Ausdauer.', { unit: ' bpm' }),
+      widget('sleep', n => { const { how, average, ...rest } = line(n, data.sleep, 'total', 'Schlaf', v => v / 3600); return { ...rest, title: average == null ? 'Schlaf' : `${nf(average, 1)} Stunden Schlaf im Schnitt`, note: `${how} der Schlafdauer.`, digits: 1, unit: ' h' }; }),
+      simple('stress', 'Stress', 'Garmins Stresswert von 0 bis 100.', { title: 'Stress im Alltag', zero: true }),
+      simple('bb', 'Body Battery', 'Höchster Wert des Tages.', { zero: true }),
+    ];
   },
   aktivitaeten() {
     const mine = goals().map(g => g.sport), filters = [null, ...mine, OTHER];
@@ -311,20 +349,23 @@ function render() {
   const name = views[location.hash.slice(1)] ? location.hash.slice(1) : 'uebersicht';
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (!data) return;
-  $('ranges').hidden = name === 'plan';
-  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days));
+  $('ranges').hidden = name === 'plan'; showRanges(); head();
   sizes.disconnect(); $('tip').hidden = true;
   $('top').replaceChildren(...(name === 'uebersicht' ? [reportHint(), rhythmBox(), todayBox()].filter(Boolean) : []));
   $('view').replaceChildren(...views[name]());
 }
 
+// Folgt bei jedem Zeichnen dem Plan, der Erholung und den Zielen, also auch gleich nach einer Änderung.
+function head() {
+  const a = advice(data, fit, today()), h = headline({ signals: a.signals, goals: rhythm(data.activities, today(), goals()), training: data.training, activities: data.activities, today: today() });
+  const old = !data.test && !data.demo && Date.now() - Date.parse(data.generated) > 864e5;
+  $('title').textContent = h.title;
+  $('state').textContent = [data.name && !data.test ? `Hallo ${data.name}.` : '', h.text, data.test ? 'Testkonto mit erfundenen Garmin-Werten.' : data.demo ? 'Das sind Beispieldaten.' : old ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : ''].filter(Boolean).join(' ');
+  $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
+}
 function start(d) {
   data = d; if (pending) data.training = { ...data.training, prefs: pending };
   banner(!data.guest && !data.demo ? 'mine' : 'beach'); fit = fitness(data.activities, today());
-  const a = advice(data, fit, today());
-  $('title').textContent = a.title;
-  $('state').textContent = data.test ? 'Testkonto mit erfundenen Garmin-Werten. Eingaben bleiben nur in diesem Browser.' : data.demo ? 'Das sind Beispieldaten. Deine Garmin-Werte erscheinen hier nach dem Verbinden.' : Date.now() - Date.parse(data.generated) > 864e5 ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : a.signals.length ? `${data.name ? `Hallo ${data.name}. ` : ''}Einschätzung aus deinen letzten Garmin-Werten.` : 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.';
-  $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
   const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
   const seen = [['Einheit', data.activities], ['Schlaf', data.sleep.filter(r => r.total)], ['Tageswerte', data.days.filter(r => r.rhr)]].map(([n, r]) => `${n} ${r.length ? short(last(r)) : 'keine'}`).join(', ');
@@ -456,8 +497,11 @@ async function boot() {
   lock(box);
 }
 
-document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; try { localStorage.fitnessbudyDays = days; } catch { /* privat */ } render(); });
-try { if ([42, 91, 182, 365].includes(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays; } catch { /* privat */ }
+document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; if (location.hash !== '#aktivitaeten') own = {}; keepPeriods(); render(); });
+try {
+  if (known(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays;
+  own = Object.fromEntries(Object.entries(JSON.parse(localStorage.fitnessbudyOwn || '{}')).filter(([, n]) => known(n)));
+} catch { /* privat */ }
 $('refresh').onclick = refresh;
 $('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
 $('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
