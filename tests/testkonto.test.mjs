@@ -7,7 +7,7 @@ const now = new Date(2026, 11, 29, 21), profile = { sport: 'Rad', goal: 'Rennen'
 test('Plan hält verfügbare Zeit und Zeitraum ein', () => {
   const s = { profile, profileAt: 1 }; makePlan(s, now);
   const all = s.plan.weeks.flatMap(w => w.sessions);
-  assert.equal(s.plan.weeks.length, 5); assert.ok(all.length > 15);
+  assert.equal(s.plan.weeks.length, 6); assert.ok(all.length > 15);
   for (const x of all) { const i = (new Date(`${x.date}T12:00`).getDay() + 6) % 7; assert.ok(x.date >= '2026-12-29' && profile.minutes[i] && x.minutes <= profile.minutes[i]); }
 });
 test('Konto ohne GitHub-Zugang, Eingaben bleiben, Bericht ist fällig', () => {

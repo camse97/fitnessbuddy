@@ -1,7 +1,7 @@
 // Testkonto: sieht aus wie eine neue Person mit erfundenen Garmin-Werten. Alles bleibt in diesem Browser,
 // ohne Zugang zu GitHub oder Claude. Das Passwort liegt im Secret TEST_PASSWORD und öffnet nur eine leere Marke.
 import { demoData } from './demo.js';
-import { iso, addDays, monday } from './stats.js';
+import { iso, day, addDays, monday, fitness } from './stats.js';
 
 const STATE = 'fitnessbudyTestStand';
 const box = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* privat */ } }, drop: k => { try { localStorage.removeItem(k); } catch { /* privat */ } } };
@@ -29,8 +29,8 @@ export function testSend(payload, now = new Date()) {
   save(state);
 }
 
-export function makePlan(state, now = new Date()) {
-  const p = state.profile, today = iso(now), first = monday(today), last = addDays(first, 34);
+export function makePlan(state, now = new Date(), activities = demoData().activities) {
+  const p = state.profile, today = iso(now), first = monday(today), last = addDays(first, 41);
   delete state.problem;
   if (p.start > last) { state.problem = 'Dein Trainingsstart liegt mehr als fünf Wochen entfernt. Der Plan entsteht, sobald er näher rückt.'; return; }
   const free = p.minutes.map((m, i) => ({ m, i })).filter(x => x.m > 0), long = free.reduce((a, b) => b.m >= a.m ? b : a).i;
@@ -43,7 +43,9 @@ export function makePlan(state, now = new Date()) {
     easy: [sport, 'Lockere Einheit', 'Erholung', .6, 'Ganz entspannt in Zone 1 bis 2.'],
   };
   const role = i => i === long ? 'long' : ['hard', 'gym', 'mid', 'easy'][Math.min(3, others.indexOf(i))];
-  const focus = ['Grundlage festigen', 'Umfang steigern', 'Intensität erhöhen', 'Entlastung', 'Wieder aufbauen'], volume = [.8, .9, 1, .6, .9];
+  const focus = ['Grundlage festigen', 'Umfang steigern', 'Intensität erhöhen', 'Entlastung', 'Wieder aufbauen', 'Spezifischer werden'], volume = [.8, .9, 1, .6, .9, 1];
+  // Beim ersten Plan drei erfundene vergangene Wochen, damit Rückblick und Prognose etwas zu vergleichen haben.
+  if (!state.plan) state.past = [-21, -14, -7].flatMap(back => free.map(({ m, i }) => { const [name, title, intensity, share, details] = kinds[role(i)]; return { date: addDays(first, back + i), sport: name, title, minutes: Math.max(20, Math.round(m * share / 5) * 5), intensity, details }; }));
   const old = [...(state.past || []), ...(state.plan?.weeks || []).flatMap(w => w.sessions)].filter(s => s.date < today && s.date >= addDays(first, -28));
   const weeks = focus.map((text, w) => {
     const start = addDays(first, 7 * w), sessions = [];
@@ -63,11 +65,15 @@ export function makePlan(state, now = new Date()) {
     phase('Aufbau', from, addDays(p.seasonStart, -1), 'Grundlage und Kraft, gegen Ende mehr Intensität.');
     phase('Saison', p.seasonStart > from ? p.seasonStart : from, p.seasonEnd, 'Form halten, vor wichtigen Terminen weniger Umfang.');
   } else phase('Aufbau', from, addDays(from, 180), 'Grundlage und Kraft, Schritt für Schritt mehr.');
+  const fit = fitness(activities, today).at(-1)?.fit ?? 30;
+  const forecasts = (p.races || []).filter(r => r.date >= today).map(r => ({ key: `${r.what}|${r.date}`, fitness: Math.round(fit * (1 + .3 * Math.min(1, (day(r.date) - day(today)) / 864e5 / 150))), text: 'Beispielprognose. Bei echten Personen schreibt Claude hier, was an diesem Wettkampf realistisch ist.' }));
+  state.targets = Object.fromEntries(forecasts.map(f => [f.key, state.targets?.[f.key] ?? f.fitness]));
   state.plan = {
+    forecasts,
     from: first, created: now.toISOString(), profileAt: state.profileAt, weeks,
     summary: `Beispielplan des Testkontos, nach festen Regeln gebaut und nicht von Claude. Er richtet sich nach deinen Zeiten und deinem Ziel: ${p.goal}`,
     assessment: 'Bei echten Personen beschreibt Claude hier den Stand anhand der Garmin-Werte.',
-    changes: n ? `${n === 1 ? 'Ein Wochenbericht ist' : `${n} Wochenberichte sind`} gespeichert. Bei echten Personen passt Claude den Plan daran an.` : '',
+    changes: n ? `${n === 1 ? 'Ein Feedback ist' : `${n} Feedbacks sind`} gespeichert. Bei echten Personen passt Claude den Plan daran an.` : '',
     phases,
     tips: [{ topic: 'Schlaf', text: 'Plane sieben bis acht Stunden ein.' }, { topic: 'Essen', text: 'Iss bei Einheiten über 90 Minuten unterwegs Kohlenhydrate.' }],
   };

@@ -50,8 +50,8 @@ Stand online. Wer das Repository verwaltet, könnte die Daten aller einsehen.
 
 Unter „Plan“ füllt jede Person ihren Fragebogen aus. Der Browser verschlüsselt
 die Angaben mit ihrem Schlüssel und schickt sie als Eingabe an den Ablauf.
-`scripts/plan.py` fragt damit Claude (`claude-opus-5-6`) nach einem Plan für fünf
-Wochen, prüft ihn gegen die verfügbare Zeit und legt ihn verschlüsselt im Zweig
+`scripts/plan.py` fragt damit Claude (`claude-opus-5-6`) nach einem Plan für sechs
+Wochen samt Prognose je Wettkampf, prüft ihn gegen die verfügbare Zeit und legt ihn verschlüsselt im Zweig
 `plaene` ab. Neu geplant wird in der Nacht auf Montag, nach geänderten Angaben
 und nach einem nachgereichten Wochenbericht, höchstens sechsmal je Person und Tag.
 

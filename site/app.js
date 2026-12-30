@@ -180,7 +180,7 @@ function sportColors(names, mine) {
 const stack = (rows, part, keys) => keys.map((k, i) => ({ name: k, color: k === OTHER ? 'var(--axis)' : COLORS[i], vals: rows.map(r => r[part][k]) })).filter(s => s.vals.some(v => v > 0));
 function reportHint() {
   const week = reportWeek(data.training, today());
-  return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Wochenbericht fehlt noch. ', el('a', { href: '#plan', textContent: 'Bericht ausfüllen' })));
+  return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Feedback zur Woche fehlt noch. ', el('a', { href: '#plan', textContent: 'Feedback geben' })));
 }
 // ---------- Bevorzugte Sportarten und Ziele ----------
 let editing = null, pending = null, saved = '', failed = false; // pending: gewählt, aber noch nicht im veröffentlichten Stand

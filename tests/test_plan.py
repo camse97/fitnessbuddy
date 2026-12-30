@@ -18,11 +18,12 @@ DATA = {"activities": [{"start": f"2026-12-{d:02} 08:00:00", "type": "cycling", 
         "days": [{"d": "2026-12-28", "rhr": 48}], "hrv": [], "sleep": [{"d": "2026-12-28", "total": 27000, "score": 80}], "vo2": []}
 
 
-def answer(today=TODAY, minutes=60):
+def answer(today=TODAY, minutes=60, races=2):
     first = plan.monday(today)
     weeks = [{"start": (first + dt.timedelta(weeks=i)).isoformat(), "focus": "x", "sessions": [
-        {"date": (first + dt.timedelta(weeks=i, days=5)).isoformat(), "sport": "Rad", "title": "Lang", "minutes": minutes, "intensity": "Locker", "details": "x"}]} for i in range(5)]
-    return {"summary": "", "assessment": "", "changes": "", "phases": [], "tips": [], "weeks": weeks}
+        {"date": (first + dt.timedelta(weeks=i, days=5)).isoformat(), "sport": "Rad", "title": "Lang", "minutes": minutes, "intensity": "Locker", "details": "x"}]} for i in range(plan.WEEKS)]
+    return {"summary": "", "assessment": "", "changes": "", "phases": [], "tips": [], "weeks": weeks,
+            "forecasts": [{"nr": i, "fitness": 60, "text": "x"} for i in range(1, races + 1)]}
 
 
 def fresh():
@@ -80,10 +81,25 @@ class PlanTest(unittest.TestCase):
 
     def test_older_profile_still_works(self):
         state = {"profile": PROFILE | {"end": "2026-01-01", "races": "Rennen im Juni", "build": 12, "hold": None}, "profileAt": 1}
-        self.assertEqual(json.loads(plan.question(state, DATA, TODAY))["wettkaempfe_und_termine"], "Rennen im Juni")
+        self.assertEqual(json.loads(plan.question(state, DATA, TODAY))["wettkaempfe"], "Rennen im Juni")
         self.assertNotIn("aufbauphase", plan.question(state, DATA, TODAY))
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer(races=0))
+        self.assertEqual(json.loads(plan.question(fresh(), DATA, TODAY))["wettkaempfe_mit_prognose"][0], {"nr": 1, "was": "Ferien", "von": "2027-02-01", "bis": "2027-02-01"})
+
+    def test_first_target_stays_and_every_race_needs_a_forecast(self):
+        state = fresh()
         plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
-        self.assertEqual(json.loads(plan.question(fresh(), DATA, TODAY))["wettkaempfe_und_termine"][0], {"was": "Ferien", "datum": "2027-02-01"})
+        later = answer()
+        later["forecasts"][0]["fitness"] = 45
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: later)
+        self.assertEqual(state["targets"]["Ferien|2027-02-01"], 60)
+        self.assertEqual(state["plan"]["forecasts"][0], {"key": "Ferien|2027-02-01", "fitness": 45, "text": "x"})
+        with self.assertRaises(plan.PlanError):
+            plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer(races=1))
+
+    def test_events_can_last_several_days(self):
+        rows = [{"what": "Swiss Epic", "date": "2027-08-17", "end": "2027-08-21"}, {"what": "Prüfung", "date": "2027-02-01", "end": "2027-01-01"}, "kaputt"]
+        self.assertEqual(plan.clean_events(rows), [{"what": "Prüfung", "date": "2027-02-01"}, {"what": "Swiss Epic", "date": "2027-08-17", "end": "2027-08-21"}])
 
     def test_prefs_are_limited_and_do_not_trigger_a_plan(self):
         state, rows = {}, [{"sport": f"S{i}", "times": 999, "days": 365} for i in range(7)] + [{"sport": "", "times": 1}]
@@ -136,7 +152,7 @@ class PlanTest(unittest.TestCase):
             one, two = sync.unseal(boxes[1], sync.derive("a" * 16)), sync.unseal(boxes[2], key)
             self.assertNotIn("profile", one["training"])
             self.assertEqual(two["training"]["profile"]["sport"], "Mountainbike")
-            self.assertEqual(len(two["training"]["plan"]["weeks"]), 5)
+            self.assertEqual(len(two["training"]["plan"]["weeks"]), plan.WEEKS)
             self.assertEqual([f.name for f in Path(folder).iterdir()], ["2.json"])
             self.assertNotIn("Mountainbike", (Path(folder) / "2.json").read_text())
             # Ein weiterer Lauf ohne Änderung fragt Claude nicht erneut und schreibt nichts.

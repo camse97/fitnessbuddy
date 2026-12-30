@@ -148,6 +148,32 @@ export function headline({ signals, goals, training, activities, today }) {
   return rested ? { title: 'Bereit für eine harte Einheit', text: state } : { title: 'Noch keine Werte von heute', text: 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.' };
 }
 
+// Anteil des geplanten Trainings der letzten 4 Wochen, der wirklich gemacht wurde. Je Woche gerechnet,
+// damit verschobene Einheiten zählen. Null, solange es kaum geplante Einheiten zum Vergleichen gibt.
+export function followed(training, activities, today) {
+  const past = [...(training.past || []), ...(training.plan?.weeks || []).flatMap(w => w.sessions)].filter(s => s.date < today && s.date >= addDays(today, -28));
+  if (past.length < 3) return null;
+  const first = past.map(s => s.date).sort()[0], planned = {}, done = {};
+  for (const s of past) planned[monday(s.date)] = (planned[monday(s.date)] || 0) + s.minutes;
+  for (const a of activities) { const d = a.start.slice(0, 10); if (d >= first && d <= today) done[monday(d)] = (done[monday(d)] || 0) + (a.dur || 0) / 60; }
+  const sum = Object.values(planned).reduce((x, y) => x + y, 0);
+  return Object.entries(planned).reduce((t, [w, m]) => t + Math.min(m, done[w] || 0), 0) / sum;
+}
+
+// Prognose je Wettkampf. Fitness ist ein 42-Tage-Mittel: Das Heutige klingt bis dahin ab, der Rest kommt
+// aus künftigem Training. Davon zählt nur der Anteil, den die Person zuletzt vom Plan umgesetzt hat.
+export function forecasts(training, activities, now, today) {
+  const share = followed(training, activities, today), races = Array.isArray(training.profile?.races) ? training.profile.races : [];
+  const list = races.filter(r => (r.end || r.date) >= today).map(race => {
+    const key = `${race.what}|${race.date}`, plan = training.plan?.forecasts?.find(f => f.key === key);
+    if (!plan) return { race };
+    const days = Math.max(0, Math.round((day(race.date) - day(today)) / 864e5)), stays = now * Math.exp(-days / 42);
+    const value = Math.round(stays + (share ?? 1) * Math.max(0, plan.fitness - stays)), target = training.targets?.[key] ?? plan.fitness;
+    return { race, days, now: Math.round(now), value, target, text: plan.text, state: value >= target * .95 ? 'gut' : value >= target * .85 ? 'knapp' : 'verfehlt' };
+  });
+  return { share, list };
+}
+
 // Welche Ziele noch offen sind: zuerst die der Woche, dann Monat, dann Jahr.
 export function openGoals(list) {
   if (!list.length) return 'Deine Sportarten';
