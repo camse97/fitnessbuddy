@@ -12,8 +12,8 @@ test('Plan hält verfügbare Zeit und Zeitraum ein', () => {
 });
 test('Konto ohne GitHub-Zugang, Eingaben bleiben, Bericht ist fällig', () => {
   let d = testData(now); assert.equal(d.refresh, undefined); assert.equal(d.guest, true); assert.deepEqual(d.training, {});
-  testSend({ prefs: { sports: [{ sport: 'Yoga', times: 2, days: 30 }] } }, now); testSend({ profile }, now);
-  d = testData(now); assert.equal(d.training.prefs.sports[0].sport, 'Yoga'); assert.equal(reportWeek(d.training, '2026-12-29'), '2026-12-21');
+  testSend({ profile }, now);
+  d = testData(now); assert.equal(d.training.profile.sport, 'Rad'); assert.equal(reportWeek(d.training, '2026-12-29'), '2026-12-21');
   testSend({ report: { week: '2026-12-21', text: 'gut' } }, now);
   assert.equal(reportWeek(testData(now).training, '2026-12-29'), null);
   assert.equal(testData(new Date(2027, 0, 5)).training.plan.from, '2027-01-04');

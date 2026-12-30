@@ -1,43 +1,13 @@
 // Reine Berechnungen ohne DOM, damit sie testbar bleiben.
-import { BIKE, OTHER, bucket, kind, matches, top, named, outdoor } from './sports.js';
+import { BIKE, OTHER, bucket, chain, kind, matches, top, named, outdoor } from './sports.js';
 export const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 export const day = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n); return iso(x); };
 export const monday = s => addDays(s, -((day(s).getDay() + 6) % 7));
 export const mean = a => { const b = a.filter(v => v != null); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
 
-// Ausgangswerte für Platz 1, bis dort eigene Ziele gespeichert sind: `times` Einheiten in `days` Tagen.
-// 7 heisst Kalenderwoche ab Montag, 14 ein gleitendes Fenster bis heute, 30 Kalendermonat, 365 Kalenderjahr.
-export const RHYTHM = [
-  { sport: BIKE, times: 3, days: 7 },
-  { sport: 'Gym', times: 3, days: 7 },
-  { sport: 'Joggen', times: 1, days: 14 },
-  { sport: 'Padel', times: 1, days: 14 },
-];
-export const MAX_SPORTS = 5;
 export const BIKES = ['Mountainbike', 'Gravel', 'Rennrad', 'Übriges Rad'];
 const MIN_SECONDS = 15 * 60; // kürzere Aufzeichnungen zählen nicht als Einheit
-
-const sessions = (activities, name) => activities.filter(a => matches(a, name) && (a.dur || 0) >= MIN_SECONDS).map(a => a.start.slice(0, 10)).sort();
-const lastWeeks = (dates, today) => dates.filter(d => d >= addDays(monday(today), -56) && d < monday(today)).length;
-
-// Vorschlag für neue Personen: ihre häufigsten Sportarten der letzten 8 vollen Wochen.
-export function ownRhythm(activities, today) {
-  return [...new Set(activities.map(top))].filter(name => name !== OTHER)
-    .map(sport => ({ sport, perWeek: lastWeeks(sessions(activities, sport), today) / 8 })).filter(r => r.perWeek >= .25)
-    .sort((a, b) => b.perWeek - a.perWeek).slice(0, MAX_SPORTS)
-    .map(({ sport, perWeek }) => perWeek >= .75 ? { sport, times: Math.round(perWeek), days: 7 } : { sport, times: 1, days: 14 });
-}
-
-// Stand jedes Ziels: erledigt im aktuellen Fenster, letzte Einheit und Schnitt der letzten 8 vollen Wochen.
-export function rhythm(activities, today, goals = RHYTHM) {
-  return goals.map(goal => {
-    const dates = sessions(activities, goal.sport);
-    const start = { 7: monday(today), 14: addDays(today, -13), 30: today.slice(0, 8) + '01', 365: today.slice(0, 5) + '01-01' }[goal.days];
-    const done = dates.filter(d => d >= start && d <= today).length;
-    return { ...goal, done, open: Math.max(0, goal.times - done), last: dates.at(-1) ?? null, average: goal.days === 365 ? dates.filter(d => d > addDays(today, -365)).length : lastWeeks(dates, today) / 56 * goal.days };
-  });
-}
 
 // Garmins Trainingsbelastung; fehlt sie, eine Schätzung aus Zeit in Pulszonen.
 export function loadOf(a) {
@@ -116,8 +86,8 @@ export function advice(data, fit, today) {
   return { title, signals };
 }
 
-// Überschrift des Tages: erledigte Einheit, sonst Plan, sonst offene Ziele, jeweils abgeglichen mit der Erholung.
-export function headline({ signals, goals, training, activities, today }) {
+// Überschrift des Tages: erledigte Einheit, sonst Plan, jeweils abgeglichen mit der Erholung.
+export function headline({ signals, training, activities, today }) {
   const bad = signals.filter(s => s.bad), rested = signals.some(s => s.name !== 'Belastung');
   const time = min => min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`;
   const why = bad.map(s => ({ HRV: 'Deine HRV liegt unter dem Normalbereich.', Ruhepuls: 'Dein Ruhepuls ist erhöht.', Schlaf: parseInt(s.value) < 6 ? 'Du hast weniger als 6 Stunden geschlafen.' : 'Dein Schlafwert war niedrig.', Belastung: 'Deine letzte Woche war sehr belastend.' })[s.name]).join(' ');
@@ -140,11 +110,6 @@ export function headline({ signals, goals, training, activities, today }) {
   if (planned.some(s => s.date > today) && planned.some(s => s.date < today)) return { title: 'Heute ist trainingsfrei', text: `${state}${ahead}` };
   if (bad.length) return { title: 'Heute besser locker trainieren', text: why };
 
-  // Ohne Plan: die offene Sportart, die gemessen am eigenen Ziel am längsten her ist.
-  const soon = goals.filter(g => g.times && g.days <= 14), since = g => g.last ? (day(today) - day(g.last)) / 864e5 * g.times / g.days : Infinity;
-  const next = soon.filter(g => g.open).sort((a, b) => since(b) - since(a))[0];
-  if (next) return { title: `Heute passt ${next.sport}`, text: `${next.days === 7 ? 'Diese Woche' : 'In 2 Wochen'} noch ${next.open}× offen. ${state}` };
-  if (soon.length) return { title: 'Wochenziele erreicht', text: `${state}${rested ? ' Was jetzt noch kommt, ist Zugabe.' : ''}` };
   return rested ? { title: 'Bereit für eine harte Einheit', text: state } : { title: 'Noch keine Werte von heute', text: 'Synchronisiere deine Uhr, damit hier eine Einschätzung steht.' };
 }
 
@@ -219,20 +184,33 @@ export function peakLevels(now, best) {
   return { list: list.filter(([, v], i) => i > 1 || (i ? v > now * 1.05 : v < best * .97)), min: Math.max(10, Math.floor(now * .8 / 10) * 10), max: Math.max(60, Math.ceil(best * 1.4 / 10) * 10) };
 }
 
+// Dasselbe je Tag für diese und die nächsten Wochen: bis gestern wie gemacht, ab heute wie geplant.
+export function seasonDays(training, activities, today, count) {
+  const planned = (training.plan?.weeks || []).flatMap(w => w.sessions), from = monday(today);
+  return range(from, addDays(from, count - 1)).map(w => {
+    const sports = {}, add = (name, hours) => { sports[name] = (sports[name] || 0) + hours; };
+    const done = w <= today ? activities.filter(a => a.start.slice(0, 10) === w) : [];
+    if (w < today || done.length) for (const a of done) add(named(kind(a)), (a.dur || 0) / 3600);
+    else for (const s of planned) if (s.date === w) add(named(s.sport), s.minutes / 60);
+    return { w, done: w < today, sports };
+  });
+}
+
+// Einheiten dieser Woche in der Reihenfolge der Tage. Eine geplante gilt als gemacht, wenn am selben Tag
+// etwas aus derselben Sportfamilie aufgezeichnet ist, eine verpasste auch an einem anderen Tag der Woche.
+export function thisWeek(training, activities, today) {
+  const from = monday(today), to = addDays(from, 6), date = a => a.start.slice(0, 10), within = d => d >= from && d <= to;
+  const rest = activities.filter(a => within(date(a)) && (a.dur || 0) >= MIN_SECONDS).sort((a, b) => a.start < b.start ? -1 : 1);
+  const list = (training?.plan?.weeks || []).flatMap(w => w.sessions).filter(s => within(s.date)).map(s => ({ ...s, state: s.date < today ? 'missed' : s.date === today ? 'today' : 'open' }));
+  const settle = fits => { for (const s of list) { if (s.state === 'done') continue; const i = rest.findIndex(a => top(a) === chain(named(s.sport)).at(-1) && fits(s, date(a))); if (i >= 0) { const [a] = rest.splice(i, 1); Object.assign(s, { state: 'done', on: date(a), did: Math.round(a.dur / 60) }); } } };
+  settle((s, d) => s.date === d); settle(s => s.state === 'missed');
+  return [...list, ...rest.map(a => ({ date: date(a), title: a.name || kind(a), sport: kind(a), minutes: Math.round(a.dur / 60), state: 'extra' }))].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+}
+
 // Übliche Belastung je Stunde aus den letzten 12 Wochen; damit lässt sich eine Fitness in Wochenstunden übersetzen.
 export function loadPerHour(activities, today) {
   const list = activities.filter(a => a.start.slice(0, 10) >= addDays(today, -84)), hours = list.reduce((t, a) => t + (a.dur || 0) / 3600, 0);
   return hours >= 5 ? list.reduce((t, a) => t + loadOf(a), 0) / hours : null;
-}
-
-// Welche Ziele noch offen sind: zuerst die der Woche, dann Monat, dann Jahr.
-export function openGoals(list) {
-  if (!list.length) return 'Deine Sportarten';
-  for (const [test, name] of [[d => d <= 14, 'Noch offen'], [d => d === 30, 'Diesen Monat noch offen'], [d => d === 365, 'Dieses Jahr noch offen']]) {
-    const open = list.filter(r => test(r.days) && r.open);
-    if (open.length) return `${name}: ${open.map(r => `${r.open}× ${r.sport}`).join(', ')}`;
-  }
-  return 'Alle Ziele erreicht';
 }
 
 // Woche (Montag), für die ein Bericht fehlt: sonntags die laufende, bis Mittwoch noch die letzte.

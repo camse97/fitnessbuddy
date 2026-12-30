@@ -278,7 +278,7 @@ def training(slot, key, data, sent, api_key, ask, sky=weather.forecast):
         print(f"::warning::Person {slot}: Trainingsplan fehlgeschlagen ({type(exc).__name__})")
     if json.dumps(state) != before:
         save_state(slot, state, key)
-    shown = {k: state[k] for k in ("seen", "prefs", "profile", "reports", "plan", "past", "since", "targets", "peakRace") if k in state}
+    shown = {k: state[k] for k in ("seen", "profile", "reports", "plan", "past", "since", "targets", "peakRace") if k in state}
     return shown | ({"problem": problem} if problem else {})
 
 

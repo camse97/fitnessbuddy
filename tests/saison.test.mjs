@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { season, loadPerHour, lastYear, peakLevels, addDays, betterDay } from '../site/stats.js';
+import { season, loadPerHour, lastYear, peakLevels, addDays, betterDay, seasonDays } from '../site/stats.js';
 import { named, outdoor } from '../site/sports.js';
 
 test('Saison: erst gemacht, dann geplant, dann Ausblick', () => {
@@ -33,4 +33,9 @@ test('Schlechtes Wetter: guter Tag derselben Woche, frei oder im Tausch', () => 
   assert.deepEqual(at([s], [240, 0, 0, 120, 0, 60, 0]), {});
   assert.equal(betterDay({ ...s, title: 'Rolle locker' }, [s], weather, Array(7).fill(240), '2026-12-30'), null);
   assert.equal(outdoor(gym), false); assert.equal(outdoor(s), true);
+});
+test('Saison je Tag: bis gestern gemacht, ab heute geplant', () => {
+  const t = { plan: { weeks: [{ start: '2026-12-28', sessions: [{ date: '2026-12-29', sport: 'Gym', minutes: 60 }, { date: '2026-12-30', sport: 'Gym', minutes: 30 }, { date: '2027-01-02', sport: 'Gravel', minutes: 90 }] }] } };
+  const rows = seasonDays(t, [{ start: '2026-12-28 08:00:00', type: 'running', dur: 1800 }], '2026-12-30', 7);
+  assert.equal(rows.length, 7); assert.deepEqual(rows.map(r => r.sports), [{ Joggen: .5 }, {}, { Krafttraining: .5 }, {}, {}, { Gravel: 1.5 }, {}]);
 });

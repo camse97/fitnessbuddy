@@ -1,6 +1,6 @@
 // Ansicht „Plan“: Fragebogen, Wochenbericht und Trainingsplan. Alles Fremde landet nur als Text im DOM.
 import { OTHER, named, kind } from './sports.js';
-import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels, hoursFor, betterDay } from './stats.js';
+import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, seasonDays, loadPerHour, lastYear, peakLevels, hoursFor, betterDay } from './stats.js';
 
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const TIMES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
@@ -18,7 +18,7 @@ let draft = null, report = null, week = null, note = '', busy = false, feedback 
 
 const until = e => e.end && e.end > e.date ? `${short(e.date)} bis ${full(e.end)}` : full(e.date);
 
-export function planView({ data, el, render, send, chart, sportColors }) {
+export function planView({ data, el, render, send, chart, widget, sportColors }) {
   const t = data.training || {};
 
   // ---------- Bausteine ----------
@@ -213,16 +213,18 @@ export function planView({ data, el, render, send, chart, sportColors }) {
   const colors = sportColors(shownKinds), color = name => colors.get(named(name)) ?? 'var(--axis)';
   function seasonBox() {
     if (!rowsOfSeason.length) return null;
-    const x = rowsOfSeason.map(w => w.w), now = rowsOfSeason.findIndex(w => !w.done), total = w => Object.values(w.sports).reduce((a, b) => a + b, 0);
-    const ahead = rowsOfSeason.filter(w => !w.done), top = ahead.reduce((a, b) => total(b) > total(a) ? b : a), h = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 });
-    const series = shownKinds.map(name => ({ name, color: color(name), vals: rowsOfSeason.map(w => w.sports[name] || 0) }));
-    const other = rowsOfSeason.map(w => Object.entries(w.sports).reduce((s, [k, v]) => shownKinds.includes(k) ? s : s + v, 0));
-    if (other.some(v => v > 0)) series.push({ name: OTHER, color: 'var(--axis)', vals: other });
-    const marks = events.filter(e => e.race).flatMap(e => { const i = x.indexOf(monday(e.date)); return i < 0 ? [] : [{ i, text: e.what }]; });
-    const box = chart({ wide: true, title: 'Dein Aufwand über die Saison', x, label: d => 'ab ' + short(d), bars: true, digits: 1, unit: ' h', series, marks, nowAt: now > 0 ? now : null, current: now < 0 ? null : now,
-      note: `Stunden pro Woche nach Sportart. Geplant sind im Schnitt ${h(ahead.reduce((s, w) => s + total(w), 0) / ahead.length)} Stunden, am meisten in der Woche ab ${short(top.w)} mit ${h(total(top))}.${t.plan.outlook ? ' Die ersten sechs Wochen sind genau geplant, danach ist es eine Vorschau.' : ' Der Ausblick bis Saisonende kommt mit dem nächsten Plan.'}`,
-      extra: i => during(x[i], addDays(x[i], 6)).map(e => e.what).join(', ') });
-    box.classList.add('season'); return box;
+    const total = r => Object.values(r.sports).reduce((a, b) => a + b, 0), h = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), start = Math.max(0, rowsOfSeason.findIndex(w => !w.done));
+    // Alle Zeiträume beginnen mit dieser Woche, nur das Jahr zeigt auch, was seit Trainingsstart war.
+    return widget('season', n => {
+      const daily = n <= 30, rows = daily ? seasonDays(t, data.activities, today(), n) : n === 365 ? rowsOfSeason : rowsOfSeason.slice(start, start + Math.round(n / 7));
+      const x = rows.map(r => r.w), now = daily ? x.indexOf(today()) : x.indexOf(monday(today())), ahead = rows.filter(r => !r.done), sum = ahead.reduce((s, r) => s + total(r), 0), best = ahead.reduce((a, b) => total(b) > total(a) ? b : a);
+      const series = [...shownKinds.map(name => ({ name, color: color(name), vals: rows.map(r => r.sports[name] || 0) })), { name: OTHER, color: 'var(--axis)', vals: rows.map(r => Object.entries(r.sports).reduce((s, [k, v]) => shownKinds.includes(k) ? s : s + v, 0)) }].filter(s => s.vals.some(v => v > 0));
+      return { className: 'season', wide: true, title: 'Dein Aufwand über die Saison', x, bars: true, digits: 1, unit: ' h', series, empty: 'In diesem Zeitraum ist nichts geplant.', label: daily ? short : d => 'ab ' + short(d),
+        marks: events.filter(e => e.race).flatMap(e => { const i = x.indexOf(daily ? e.date : monday(e.date)); return i < 0 ? [] : [{ i, text: e.what }]; }),
+        nowAt: !daily && now > 0 ? now : null, current: now < 0 ? null : now, currentName: daily ? 'Heute' : 'Diese Woche',
+        note: !sum ? 'Stunden nach Sportart.' : daily ? `Stunden pro Tag nach Sportart. Ab heute sind ${h(sum)} Stunden geplant.` : `Stunden pro Woche nach Sportart. Geplant sind im Schnitt ${h(sum / ahead.length)} Stunden, am meisten in der Woche ab ${short(best.w)} mit ${h(total(best))}.${t.plan.outlook ? ' Die ersten sechs Wochen sind genau geplant, danach ist es eine Vorschau.' : ''}`,
+        extra: i => during(x[i], daily ? x[i] : addDays(x[i], 6)).map(e => e.what).join(', ') };
+    }, innerWidth < 760 ? 91 : 365);
   }
 
   // ---------- Plan ----------

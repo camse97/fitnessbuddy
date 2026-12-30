@@ -1,8 +1,8 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, hourSports, headline, openGoals, range, reportWeek } from './stats.js';
+import { iso, day, addDays, mean, monday, thisWeek, BIKES, loadOf, fitness, weeks, advice, hourSports, headline, range, reportWeek } from './stats.js';
 import { testReset, testData, testSend } from './testkonto.js';
 import { planView, unsaved } from './plan.js';
-import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
+import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket, named } from './sports.js';
 
 const $ = id => document.getElementById(id);
 const nf = (v, n = 0) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -31,11 +31,11 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
-function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, current = null, extra = () => null, top = null }) {
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, current = null, currentName = 'Diese Woche', extra = () => null, top = null, empty = 'Für diesen Zeitraum gibt es hier keine Werte.' }) {
   // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
   const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
   const all = series.flatMap(s => s.vals).filter(v => v != null);
-  if (!all.length) { box.append(el('p', { className: 'empty', textContent: 'Für diesen Zeitraum gibt es hier keine Werte.' }), el('div')); return box; }
+  if (!all.length) { box.append(el('p', { className: 'empty', textContent: empty }), el('div')); return box; }
   if (series.length > 1 || band) {
     for (const s of series) { const i = el('i', { className: bars ? 'box' : '' }); i.style.background = s.color; lg.append(el('span', {}, i, s.name)); }
     if (band) { const i = el('i', { className: 'box' }); i.style.background = 'var(--grid)'; lg.append(el('span', {}, i, band.name)); }
@@ -71,7 +71,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     }
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 90)));
     for (let i = n - 1; i >= 0 && px(i) > L + 14; i -= every) { const edge = px(i) > W - 40; if (current != null && Math.abs(px(i) - px(current)) < 95) continue; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
-    if (current != null) { const X = px(current), start = X < L + 40, end = X > W - 48; g.append(svg('text', { x: start ? L : end ? W - 2 : X, y: H - 6, 'text-anchor': start ? 'start' : end ? 'end' : 'middle', class: 'current' }, 'Diese Woche')); }
+    if (current != null) { const X = px(current), start = X < L + 40, end = X > W - 48; g.append(svg('text', { x: start ? L : end ? W - 2 : X, y: H - 6, 'text-anchor': start ? 'start' : end ? 'end' : 'middle', class: 'current' }, currentName)); }
     if (bars) {
       const w = Math.min(24, Math.max(2, slot - 2));
       x.forEach((_, i) => {
@@ -136,12 +136,12 @@ const PERIODS = [[7, '1 W', '1 Woche'], [14, '2 W', '2 Wochen'], [30, '1 M', '1 
 let own = {}; // Diagramm → eigener Zeitraum
 const known = n => PERIODS.some(p => p[0] === n);
 function keepPeriods() { try { localStorage.fitnessbudyDays = days; localStorage.fitnessbudyOwn = JSON.stringify(own); } catch { /* privat */ } }
-function widget(key, build) {
+function widget(key, build, fallback) {
   const make = () => {
-    const now = own[key] ?? days, control = el('div', { className: 'periods' });
+    const now = own[key] ?? fallback ?? days, control = el('div', { className: 'periods' });
     control.setAttribute('role', 'group');
     const opts = build(now); control.setAttribute('aria-label', `Zeitraum für ${opts.title}`);
-    const box = chart({ ...opts, control });
+    const box = chart({ ...opts, control }); if (opts.className) box.classList.add(opts.className);
     control.append(...PERIODS.map(([n, text, name]) => {
       const b = el('button', { type: 'button', textContent: text, title: name, onclick: () => {
         own[key] = n; keepPeriods(); $('tip').hidden = true;
@@ -158,7 +158,7 @@ function showRanges() {
   const name = location.hash.slice(1), list = name === 'aktivitaeten';
   $('ranges').classList.toggle('list', list);
   $('ranges').querySelector('span').textContent = list ? 'Zeitraum' : 'Alle Diagramme';
-  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days && (list || !Object.values(own).some(n => n !== days))));
+  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days && (list || !Object.entries(own).some(([key, n]) => key !== 'season' && n !== days))));
 }
 
 // ---------- Ansichten ----------
@@ -184,9 +184,9 @@ function dailyChart(kind, n) {
       series: [{ name: 'Ruheverbrauch', color: COLORS[0], vals: kcal.map((k, i) => k == null ? null : k - (active[i] || 0)) }, { name: 'Bewegung', color: COLORS[1], vals: active }] };
 }
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
-// Jede Sportart behält möglichst in jedem Zeitraum ihre Farbe: eigene zuerst, dann die übrigen des letzten Jahres.
-function sportColors(names, mine) {
-  const order = [...mine, ...hourSports(data.activities, mine, Infinity).names.filter(n => !mine.includes(n))], taken = new Set();
+// Jede Sportart behält möglichst überall ihre Farbe: Es zählt die Reihenfolge nach Dauer im letzten Jahr.
+function sportColors(names) {
+  const order = hourSports(data.activities, [], Infinity).names, taken = new Set();
   order.push(...names.filter(n => !order.includes(n)));
   return new Map([...names].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(n => {
     let i = order.indexOf(n) % COLORS.length; while (taken.has(i)) i = (i + 1) % COLORS.length;
@@ -198,17 +198,15 @@ function reportHint() {
   const week = reportWeek(data.training, today());
   return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Feedback zur Woche fehlt noch. ', el('a', { href: '#plan', textContent: 'Feedback geben' })));
 }
-// ---------- Bevorzugte Sportarten und Ziele ----------
-let editing = null, pending = null, saved = '', failed = false; // pending: gewählt, aber noch nicht im veröffentlichten Stand
+// ---------- Sportarten und Woche ----------
 const banner = name => { document.documentElement.dataset.banner = name; };
-const goals = () => data.training?.prefs?.sports ?? (data.guest ? ownRhythm(data.activities, today()) : RHYTHM);
-// Auswahl mit Suche: `counts` stellt Sportarten mit Einheiten voran, `taken` lässt sich nicht erneut wählen.
-function pickSport({ value, counts = {}, taken = [], pick }) {
+// Auswahl mit Suche: `counts` stellt Sportarten mit Einheiten voran.
+function pickSport({ value, counts = {}, pick }) {
   const box = el('dialog', { className: 'picker' }), list = el('div', { className: 'options' });
   const search = el('input', { type: 'search', placeholder: 'Sportart suchen', autocomplete: 'off' });
   search.setAttribute('aria-label', 'Sportart suchen');
   const option = name => {
-    const used = taken.includes(name), b = el('button', { type: 'button', disabled: used, onclick: () => { box.close(); pick(name); } }, name, used ? el('small', { textContent: 'schon gewählt' }) : counts[name] ? el('small', { textContent: counts[name] }) : null);
+    const b = el('button', { type: 'button', onclick: () => { box.close(); pick(name); } }, name, counts[name] ? el('small', { textContent: counts[name] }) : null);
     b.setAttribute('aria-pressed', name === value); return b;
   };
   const group = (title, names) => names.length ? [el('h3', { textContent: title }), el('div', {}, ...names.map(option))] : [];
@@ -229,92 +227,26 @@ function pickSport({ value, counts = {}, taken = [], pick }) {
 }
 // Einheiten je Sportart samt übergeordneten, etwa Enduro auch bei Mountainbike und Rad allgemein.
 const countSports = list => { const n = {}; for (const a of list) for (const k of chain(kind(a))) if (k !== OTHER) n[k] = (n[k] || 0) + 1; return n; };
-const isNew = () => !!data.guest && !data.training?.prefs;
-function editButton() {
-  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'uebersicht'; return; } editing = structuredClone(goals()); saved = ''; render(); } });
-}
-function savedNote() {
-  const status = el('span', { id: 'saved' }, el('span', { className: 'note', textContent: saved })); status.setAttribute('role', 'status');
-  if (pending && failed) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
-  return status;
-}
-// Bis GitHub die Auswahl übernommen hat, merkt sie sich dieser Tab, damit ein Neuladen sie nicht zurücksetzt.
-const waiting = {
-  get() { try { const w = JSON.parse(sessionStorage.fitnessbudyPrefs || 'null'); return w && Date.now() - w.at < 18e5 ? w : null; } catch { return null; } },
-  set(w) { try { if (w) sessionStorage.fitnessbudyPrefs = JSON.stringify(w); else delete sessionStorage.fitnessbudyPrefs; } catch { /* privat */ } },
-};
-// Kurze Einblendung am unteren Rand, etwa zum Rückgängigmachen.
-let toastTimer;
-function toast(text, action, onclick) {
-  const box = $('toast'), hide = () => { box.replaceChildren(); }, later = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, 8000); };
-  box.replaceChildren(el('div', {}, el('span', { textContent: text }), el('button', { type: 'button', textContent: action, onclick: () => { hide(); onclick(); } })));
-  box.onpointerenter = () => clearTimeout(toastTimer); box.onpointerleave = later; later();
-}
-async function savePrefs(sports) {
-  const mine = pending = { sports }, at = Date.now(); editing = null; only = null; saved = ''; failed = false;
-  if (!data.test) waiting.set({ at, prefs: mine });
-  data.training = { ...data.training, prefs: mine };
-  const say = message => { if (pending && pending !== mine) return; saved = message; const live = $('saved'); if (live) live.querySelector('.note').textContent = message; };
-  render();
-  await pause(1500); // mehrere schnelle Änderungen zusammen senden
-  if (pending !== mine) return;
-  const ok = await send({ prefs: mine }, say, '', () => { if (!data.test && pending === mine) waiting.set({ at, prefs: mine, sent: true }); });
-  if (pending && pending !== mine) return; // inzwischen erneut geändert
-  failed = !ok; if (failed) render();
-}
-function removeSport(name) {
-  const before = goals();
-  savePrefs(before.filter(g => g.sport !== name));
-  toast(`${name} entfernt`, 'Rückgängig', () => savePrefs(before));
-}
-const SPANS = [[7, 'Woche'], [14, '2 Wochen'], [30, 'Monat'], [365, 'Jahr']];
-function prefsForm(first) {
-  const rows = editing, counts = countSports(data.activities);
-  const button = (textContent, onclick, label) => { const b = el('button', { type: 'button', textContent, onclick }); if (label) b.setAttribute('aria-label', label); return b; };
-  const list = rows.map((r, i) => {
-    const times = el('input', { type: 'number', min: 0, max: 400, inputMode: 'numeric', value: r.times }), hint = el('small');
-    times.setAttribute('aria-label', `Ziel für ${r.sport}`);
-    const set = n => { r.times = Math.min(400, Math.max(0, Math.round(n) || 0)); hint.textContent = r.times ? '' : 'ohne Ziel'; };
-    const step = n => { set(r.times + n); times.value = r.times; };
-    times.oninput = () => set(+times.value); times.onblur = () => { times.value = r.times; }; set(r.times);
-    const spans = SPANS.map(([n, name]) => { const b = button(name, () => { r.days = n; spans.forEach(x => x.setAttribute('aria-pressed', x === b)); }); b.setAttribute('aria-pressed', r.days === n); return b; });
-    const span = el('div', { className: 'spans' }, ...spans); span.setAttribute('role', 'group'); span.setAttribute('aria-label', `Zeitraum für ${r.sport}`);
-    const drop = button('×', () => { rows.splice(i, 1); render(); }, `${r.sport} entfernen`); drop.className = 'drop';
-    return el('div', { className: 'pref' }, el('div', {}, el('strong', { textContent: r.sport }), hint), drop,
-      el('div', { className: 'count' }, button('−', () => step(-1), 'Weniger'), times, button('+', () => step(1), 'Mehr'), el('span', { textContent: 'mal pro' })), span);
+// Einheiten dieser Woche: geplante mit ihrem Stand, dazu alles, was sonst noch gemacht wurde.
+function weekBox() {
+  const list = thisWeek(data.training, data.activities, today()), planned = list.filter(s => s.state !== 'extra'), colors = sportColors([...new Set(list.map(s => named(s.sport)))]);
+  const time = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`, name = d => day(d).toLocaleDateString('de-DE', { weekday: 'long' });
+  const state = s => ({ done: `✓ Gemacht${s.on && s.on !== s.date ? ` am ${name(s.on)}` : ''}, ${time(s.did ?? 0)}`, extra: planned.length ? '✓ Zusätzlich gemacht' : '✓ Gemacht', today: 'Heute geplant', open: 'Noch offen', missed: 'Nicht gemacht' })[s.state];
+  const cards = list.map(s => {
+    const li = el('li', { className: s.state }, el('span', { textContent: s.date === today() ? `Heute, ${name(s.date)}` : name(s.date) }), el('b', { textContent: s.title }),
+      el('span', { textContent: [named(s.sport) === named(s.title) ? null : s.sport, time(s.minutes), s.intensity].filter(Boolean).join(', ') }), el('em', { textContent: state(s) }));
+    li.style.borderColor = colors.get(named(s.sport)) ?? 'var(--axis)'; return li;
   });
-  const add = button('+ Sportart hinzufügen', () => pickSport({ counts, taken: rows.map(x => x.sport), pick: name => { rows.push({ sport: name, times: 1, days: 7 }); render(); } })); add.className = 'add';
-  const form = el('form', { className: 'prefs' }, ...list, rows.length < MAX_SPORTS ? add : null,
-    el('div', { className: 'weeknav' }, el('button', { className: 'send', textContent: 'Speichern' }), first ? null : button('Abbrechen', () => { editing = null; render(); })));
-  form.onsubmit = e => { e.preventDefault(); savePrefs(rows.map(({ sport, times, days }) => ({ sport, times, days }))); };
-  return el('section', { className: 'wide' }, el('h2', { textContent: first ? 'Welche Sportarten machst du?' : 'Deine Sportarten und Ziele' }),
-    el('p', { textContent: `Wähle bis zu ${MAX_SPORTS} Sportarten und wie oft du sie machen möchtest. Alles Übrige erscheint unter „Anderes“.${first && rows.length ? ' Der Vorschlag stammt aus deinen letzten 8 Wochen.' : ''}` }), form);
-}
-function rhythmBox() {
-  const first = isNew();
-  if (first) editing ??= ownRhythm(data.activities, today());
-  if (editing) return prefsForm(first);
-  const list = rhythm(data.activities, today(), goals().filter(g => g.times));
-  const ago = d => { const n = Math.round((day(today()) - day(d)) / 864e5); return n === 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
-  const span = { 7: 'diese Woche', 14: 'letzte 14 Tage', 30: 'diesen Monat', 365: 'dieses Jahr' };
-  const rows = list.map(r => {
-    const bar = el('span', { className: 'steps' }, ...(r.times > 12 ? [Object.assign(el('i', { className: 'on' }), { style: `flex:0 0 ${Math.min(100, r.done / r.times * 100)}%` })] : Array.from({ length: r.times }, (_, i) => el('i', { className: i < r.done ? 'on' : '' }))));
-    if (r.times > 12) bar.classList.add('full');
-    return el('li', {}, el('b', { textContent: r.sport }), el('strong', { textContent: `${r.done} von ${r.times}` }), bar,
-      el('span', { textContent: `${span[r.days]} ${r.open ? `noch ${r.open}× offen` : 'erreicht'}, ${r.last ? `zuletzt ${ago(r.last)}` : 'im letzten Jahr noch nie'}` }),
-      el('small', { textContent: r.days === 365 ? `Letzte 12 Monate: ${nf(r.average)}` : `Schnitt über 8 Wochen: ${nf(r.average, 1)}${r.days === 30 ? ' pro Monat' : ''}` }));
-  });
-  const free = goals().filter(g => !g.times).map(g => g.sport);
-  return el('section', { className: 'wide' }, el('h2', { textContent: openGoals(list) }),
-    free.length ? el('p', { textContent: `Ohne Ziel: ${free.join(', ')}` }) : null, el('ul', { className: 'rhythm' }, ...rows),
-    el('div', { className: 'weeknav' }, editButton(), savedNote()));
+  const plan = data.training?.plan, next = plan?.weeks.flatMap(w => w.sessions).filter(s => s.date > addDays(monday(today()), 6)).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+  const hint = !plan ? el('p', {}, 'Du hast noch keinen Trainingsplan. ', el('a', { href: '#plan', textContent: 'Plan erstellen' })) : planned.length ? null
+    : el('p', { textContent: `Für diese Woche ist nichts geplant.${next ? ` Die nächste Einheit ist am ${day(next.date).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}: ${next.title}.` : ''}` });
+  return el('section', { className: 'wide' }, el('h2', { textContent: planned.length ? `Diese Woche: ${planned.filter(s => s.state === 'done').length} von ${planned.length} Einheiten gemacht` : 'Diese Woche' }), hint, cards.length ? el('ul', { className: 'thisweek' }, ...cards) : null);
 }
 const col = (rows, key, x) => { const by = new Map(rows.map(r => [r.d, r[key]])); return x.map(d => by.get(d) ?? null); };
 const smooth = (vals, n = 7) => vals.map((_, i) => { const w = vals.slice(Math.max(0, i - n + 1), i + 1); return w.filter(v => v != null).length >= 3 ? mean(w) : null; });
 const from = (n = days) => addDays(today(), 1 - n);
 const views = {
   uebersicht() {
-    const mine = goals().map(g => g.sport);
     // Bis einen Monat ein Balken je Tag, darüber je Woche.
     const bars = (n, names = []) => { const daily = n <= 30, w = weeks(data.activities, from(n), today(), names, daily ? 1 : 7); return { daily, w, base: { x: w.map(r => r.w), label: daily ? short : d => 'ab ' + short(d), bars: true } }; };
     const amount = (daily, w, value, digits, unit) => { const all = w.map(value), sum = all.reduce((t, v) => t + v, 0); return daily ? `Zusammen ${nf(sum, digits)} ${unit}.` : `Im Schnitt ${nf(mean(w.filter(r => !r.running).map(value)), digits)} ${unit}, ohne die laufende Woche.`; };
@@ -326,7 +258,7 @@ const views = {
         note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt.`,
         x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] };
     }), widget('hours', n => {
-      const first = bars(n).w[0].w, { names, rest } = hourSports(data.activities.filter(a => a.start.slice(0, 10) >= first), mine), { daily, w, base } = bars(n, names), colors = sportColors(names, mine);
+      const first = bars(n).w[0].w, { names, rest } = hourSports(data.activities.filter(a => a.start.slice(0, 10) >= first), []), { daily, w, base } = bars(n, names), colors = sportColors(names);
       return { ...base, title: `Stunden pro ${daily ? 'Tag' : 'Woche'}`, note: amount(daily, w, total('hours'), 1, 'Stunden') + (rest.length ? ` „Anderes“: ${rest.join(', ')}.` : ''), digits: 1, unit: ' h', series: stack(w, 'hours', [...names, OTHER]).map(s => ({ ...s, color: colors.get(s.name) ?? s.color })) };
     })];
     if (data.activities.some(a => top(a) === BIKE && a.elev > 0)) out.push(widget('climb', n => {
@@ -360,29 +292,27 @@ const views = {
     ];
   },
   aktivitaeten() {
-    const mine = goals().map(g => g.sport), filters = [null, ...mine, OTHER];
+    // Zur Auswahl stehen die fünf häufigsten Sportarten des letzten Jahres, alle übrigen findet die Suche.
+    const often = {}; for (const a of data.activities) if (kind(a) !== OTHER) often[kind(a)] = (often[kind(a)] || 0) + 1;
+    const mine = Object.keys(often).sort((a, b) => often[b] - often[a]).slice(0, 5), filters = [null, ...mine, OTHER];
     const pick = k => { only = k; shown = 30; render(); };
     const inRange = data.activities.filter(a => a.start.slice(0, 10) >= from());
     const list = data.activities.filter(a => a.start.slice(0, 10) >= from() && (!only || (only === OTHER ? bucket(a, mine) === OTHER : matches(a, only)))).sort((a, b) => a.start < b.start ? 1 : -1);
     const chip = (k, text = k ?? 'Alle') => { const b = el('button', { textContent: text, onclick: () => pick(only === k ? null : k) }); b.setAttribute('aria-pressed', only === k); return b; };
-    // Das kleine × nimmt eine Sportart aus der eigenen Auswahl, bei einer nur gesuchten hebt es den Filter auf.
+    // Das kleine × hebt den Filter einer gesuchten Sportart auf.
     const removable = (k, onclick) => { const x = el('button', { className: 'x', textContent: '×', title: `${k} entfernen`, onclick }); x.setAttribute('aria-label', `${k} entfernen`); return el('span', { className: 'chip' }, chip(k), x); };
-    const extra = only && !filters.includes(only) && !(mine.includes(BIKE) && BIKES.includes(only)) ? removable(only, () => pick(null)) : null;
-    const chips = el('div', { className: 'filters' }, el('span', { className: 'name', textContent: 'Sportart' }), el('div', { className: 'chips' }, chip(null), ...mine.map(k => isNew() ? chip(k) : removable(k, () => removeSport(k))), chip(OTHER), extra,
+    const extra = only && !filters.includes(only) ? removable(only, () => pick(null)) : null;
+    const chips = el('div', { className: 'filters' }, el('span', { className: 'name', textContent: 'Sportart' }), el('div', { className: 'chips' }, chip(null), ...mine.map(k => chip(k)), chip(OTHER), extra,
       el('button', { className: 'find', textContent: 'Sportart suchen', onclick: () => pickSport({ value: only, counts: countSports(inRange), pick }) })));
-    // „Rad allgemein“ lässt sich nach Radart aufteilen.
-    if (mine.includes(BIKE) && only && chain(only).includes(BIKE)) chips.append(el('div', { className: 'chips sub' }, el('span', { textContent: 'Radart' }), ...BIKES.slice(0, 3).filter(k => !mine.includes(k)).map(k => { const b = chip(k); b.onclick = () => pick(only === k ? BIKE : k); return b; })));
-    const edit = editing && !isNew() ? prefsForm(false) : null;
-    if (!edit) { const b = editButton(); b.textContent = 'Bearbeiten'; b.title = 'Sportarten und Ziele bearbeiten'; b.classList.add('quiet'); chips.append(b, savedNote()); }
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
     const pace = a => !a.dist || !a.dur ? '' : top(a) !== BIKE && top(a) !== 'Joggen' ? '' : top(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
     const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', kind(a), hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
     const box = el('section', { className: 'wide acts' }, chips, el('h2', { textContent: `${nf(list.length)} Einheiten` }), el('p', { textContent: `${nf(sum('dur') / 3600)} Stunden, ${nf(sum('dist') / 1000)} km und ${nf(sum('elev'))} Höhenmeter in diesem Zeitraum. Neueste zuerst${list.length > shown ? `, angezeigt sind ${shown} bis zurück zum ${short(list[shown - 1].start)}` : '.'}` }),
       el('div', { className: 'scroll' }, table(['Datum', 'Einheit', 'Sportart', 'Dauer', 'Distanz', 'Tempo', 'Puls', 'Anstieg', 'Belastung'], rows)));
     if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
-    return edit ? [edit, box] : [box];
+    return [box];
   },
-  plan: () => planView({ data, el, render, send, chart, sportColors: names => sportColors(names, goals().map(g => g.sport)) }),
+  plan: () => planView({ data, el, render, send, chart, widget, sportColors }),
 };
 
 function render() {
@@ -391,13 +321,13 @@ function render() {
   if (!data) return;
   $('ranges').hidden = name === 'plan'; showRanges(); head();
   sizes.disconnect(); $('tip').hidden = true;
-  $('top').replaceChildren(...(name === 'uebersicht' ? [reportHint(), rhythmBox(), todayBox()].filter(Boolean) : []));
+  $('top').replaceChildren(...(name === 'uebersicht' ? [reportHint(), weekBox(), todayBox()].filter(Boolean) : []));
   $('view').replaceChildren(...views[name]());
 }
 
 // Folgt bei jedem Zeichnen dem Plan, der Erholung und den Zielen, also auch gleich nach einer Änderung.
 function head() {
-  const a = advice(data, fit, today()), h = headline({ signals: a.signals, goals: rhythm(data.activities, today(), goals()), training: data.training, activities: data.activities, today: today() });
+  const a = advice(data, fit, today()), h = headline({ signals: a.signals, training: data.training, activities: data.activities, today: today() });
   const old = !data.test && !data.demo && Date.now() - Date.parse(data.generated) > 864e5;
   $('title').textContent = h.title;
   $('state').textContent = [data.name && !data.test ? `Hallo ${data.name}.` : '', h.text, data.test ? 'Testkonto mit erfundenen Garmin-Werten.' : data.demo ? 'Das sind Beispieldaten.' : old ? `Seit ${new Date(data.generated).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} kam nichts Neues von Garmin. Vermutlich ist der Garmin-Schlüssel abgelaufen.` : ''].filter(Boolean).join(' ');
@@ -405,10 +335,6 @@ function head() {
 }
 function start(d) {
   data = d;
-  const w = d.test || d.demo ? null : waiting.get();
-  if (w && (d.training?.seen?.prefs || 0) >= w.at) waiting.set(null);
-  else if (w && !pending) { pending = w.prefs; if (!w.sent) setTimeout(() => savePrefs(w.prefs.sports)); }
-  if (pending) data.training = { ...data.training, prefs: pending };
   banner(!data.guest && !data.demo ? 'mine' : 'beach'); fit = fitness(data.activities, today());
   const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
@@ -502,7 +428,6 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
   if (data.demo) return say('Das sind Beispieldaten. Melde dich an, um einen Plan zu erstellen.');
   if (data.test) {
     say(text); await pause(500); testSend(payload); accepted();
-    if (payload.prefs && payload.prefs === pending) pending = null;
     start(testData()); return true;
   }
   if (!data.refresh) return say('Zum Speichern fehlt noch der Zugang für den Knopf „Jetzt aktualisieren“.');
@@ -514,7 +439,6 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
   say(text);
   const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.seen?.[what] || 0) >= at, 12, accepted);
   if (!plain) return false;
-  if (what === 'prefs' && payload.prefs === pending) pending = null;
   start(plain);
   return true;
 }
@@ -522,7 +446,7 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
 // Der Browser behält Dateien einige Minuten. Ist eine neuere Version online, einmal neu laden.
 const version = new URL(import.meta.url).searchParams.get('v');
 async function newest() {
-  if (!version || editing || unsaved() || document.querySelector('dialog')) return;
+  if (!version || unsaved() || document.querySelector('dialog')) return;
   const now = await fetch('version.txt', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').catch(() => '');
   try { if (now && now !== version && sessionStorage.version !== now) { sessionStorage.version = now; location.reload(); } } catch { /* privat */ }
 }
@@ -542,14 +466,14 @@ async function boot() {
   lock(box);
 }
 
-document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; if (location.hash !== '#aktivitaeten') own = {}; keepPeriods(); render(); });
+document.querySelectorAll('#ranges button').forEach(b => b.onclick = () => { days = +b.dataset.days; shown = 30; if (location.hash !== '#aktivitaeten') own = own.season ? { season: own.season } : {}; keepPeriods(); render(); });
 try {
   if (known(+localStorage.fitnessbudyDays)) days = +localStorage.fitnessbudyDays;
   own = Object.fromEntries(Object.entries(JSON.parse(localStorage.fitnessbudyOwn || '{}')).filter(([, n]) => known(n)));
 } catch { /* privat */ }
 $('refresh').onclick = refresh;
 $('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
-$('logout').onclick = async () => { waiting.set(null); await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
+$('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', () => { render(); newest(); }); addEventListener('focus', newest);
 render();
 newest();

@@ -14,7 +14,6 @@ DAILY_LIMIT = 6  # Aufrufe je Person und Tag, damit ein Fehler oder ein Gast kei
 TEXTS = ("sport", "goal", "level", "health", "gear", "likes", "general")
 DATES = ("start", "seasonStart", "seasonEnd")
 INTENSITIES = ["Erholung", "Locker", "Mittel", "Hart", "Kraft"]
-SPANS = {7: "pro Woche", 14: "in 2 Wochen", 30: "pro Monat", 365: "pro Jahr"}
 AMBITION = {"peak": "gewuenschte_spitzenfitness", "hours": "stunden_pro_woche", "priority": "wichtigkeit_sport_1_nebenbei_5_oberste_prioritaet"}
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
@@ -110,18 +109,9 @@ def clean_report(raw):
     }
 
 
-def clean_prefs(raw):
-    """Bis zu fünf Sportarten mit Ziel: `times` Einheiten je Zeitraum aus SPANS, 0 heisst ohne Ziel."""
-    sports = {}
-    for row in raw.get("sports") or []:
-        if name := text(row.get("sport"), 40):
-            sports.setdefault(name, {"sport": name, "times": number(row.get("times"), 0, 400) or 0, "days": row.get("days") if row.get("days") in SPANS else 7})
-    return {"sports": list(sports.values())[:5]}
-
-
 def apply_update(state, update):
-    """Übernimmt Angaben, Wochenbericht oder Sportarten. Ältere Sendungen derselben Art zählen nicht."""
-    at, what = update.get("at"), next((k for k in ("profile", "report", "prefs") if k in update), None)
+    """Übernimmt Angaben oder Wochenbericht. Ältere Sendungen derselben Art zählen nicht."""
+    at, what = update.get("at"), next((k for k in ("profile", "report") if k in update), None)
     seen = state.setdefault("seen", {})
     if not isinstance(at, int) or not what or at <= seen.get(what, 0):
         return False
@@ -132,8 +122,6 @@ def apply_update(state, update):
             state.pop("targets", None)  # andere Ambition, neue Ziele
         if any(before.get(k) != state["profile"][k] for k in ("peak", "seasonStart", "seasonEnd")):
             state.pop("peakRace", None)  # neue Saison oder neuer Wunsch: Höhepunkt neu setzen
-    elif what == "prefs":
-        state["prefs"] = clean_prefs(update["prefs"])
     else:
         report = clean_report(update["report"]) | {"at": at}
         kept = [r for r in state.get("reports", []) if r["week"] != report["week"]]
@@ -262,7 +250,7 @@ So planst du:
 - Gehe vom tatsächlichen Umfang der letzten Wochen aus, nicht vom Wunsch, und steigere schrittweise. Sind die Daten dünn, plane vorsichtig und sage es.
 - Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist: Umfang braucht einen Grund, etwa den gewünschten Höhepunkt. Plane mindestens einen Ruhetag pro Woche.
 - wetter ist die Prognose von MeteoSchweiz am Trainingsort. Lege Einheiten draussen, vor allem lange und harte, auf Tage mit eignung_draussen gut und meide schlecht. An schlechten Tagen passen Kraft, Rolle oder ein Ruhetag. Zeit pro Tag, Erholung zwischen harten Einheiten und der Aufbau zum Ziel gehen vor. Nach etwa fünf Tagen ist die Prognose unsicher, für Tage ohne Prognose triffst du keine Aussage zum Wetter.
-- Berücksichtige die bevorzugten Sportarten und ihre gewünschte Häufigkeit, soweit sie zum Ziel, zur Zeit und zur Erholung passen.
+- Wähle Sportarten und Häufigkeit selbst, passend zu Ziel, Wettkämpfen, Vorlieben und dem, was die Person zuletzt gemacht hat.
 - Weitere Sportarten und Verpflichtungen zählen zur Belastung. Plane regelmässige Termine der Person als Einheit ein.
 - Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Verpasste einzelne Einheiten werden nicht nachgeholt.
 - Jeder neue Plan ist eine Kurskorrektur. geplant_und_gemacht stellt je Woche die geplanten den laut Garmin gemachten Minuten gegenüber, formkurve zeigt, wo die Person heute steht. Passe danach alle sechs Wochen und den ganzen Ausblick an, damit die Ziele wieder erreichbar werden: Bei Rückstand verteilst du den nötigen Aufbau gesund auf die verbleibenden Wochen, bei Vorsprung oder Übermüdung nimmst du zurück. Hat die Person wiederholt weniger gemacht als geplant, plane realistischer und setze die wichtigsten Einheiten zuerst. changes nennt, was gemacht wurde und was du deshalb änderst.
@@ -296,7 +284,7 @@ SCHEMA = obj(
             sessions=many(
                 obj(
                     date=words("JJJJ-MM-TT"),
-                    sport=words("Sportart, wo passend wie in bevorzugte_sportarten benannt"),
+                    sport=words("Sportart"),
                     title=words("Kurzer Name"),
                     minutes={"type": "integer"},
                     intensity={"type": "string", "enum": INTENSITIES},
@@ -379,9 +367,6 @@ def question(state, data, today):
         "ausblick_wochen": outlook_weeks(profile, today),
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
         "wetter": [{"datum": x["d"], "wetter": x["text"], "hoechstens_grad": x["max"], "mindestens_grad": x["min"], "niederschlag_mm": x["rain"], "eignung_draussen": x["rate"]} for x in (data.get("weather") or {}).get("days", [])] or None,
-        "bevorzugte_sportarten": [
-            {"sportart": s["sport"], "wunsch": f"{s['times']}-mal {SPANS[s['days']]}" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
-        ],
         "garmin": summarize(data, today),
         "wochenberichte": [
             {"woche_ab": r["week"], "befinden_1_schlecht_5_sehr_gut": r["feeling"], "anstrengung_1_bis_10": r["effort"], "motivation_1_bis_5": r["motivation"], "krank_oder_ausgefallen_tage": r.get("sick"),

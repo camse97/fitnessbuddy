@@ -31,7 +31,7 @@ export function testSend(payload, now = new Date()) {
   else state[what] = value;
   if (what === 'profile') state.targets = {};
   if (what === 'profile') state.profileAt = at;
-  if (what !== 'prefs' && state.profile) makePlan(state, now);
+  if (state.profile) makePlan(state, now);
   state.seen = { ...state.seen, [what]: at };
   save(state);
 }
