@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makePlan, testData, testSend } from '../site/testkonto.js';
 import { reportWeek } from '../site/stats.js';
 
-const now = new Date(2026, 11, 29, 21), profile = { sport: 'Rad', goal: 'Rennen', start: '2026-12-29', end: '2027-06-01', minutes: [60, 0, 90, 0, 45, 240, 0] };
+const now = new Date(2026, 11, 29, 21), profile = { sport: 'Rad', goal: 'Rennen', start: '2026-12-29', seasonStart: '2027-04-01', seasonEnd: '2027-09-30', races: [], minutes: [60, 0, 90, 0, 45, 240, 0] };
 test('Plan hält verfügbare Zeit und Zeitraum ein', () => {
   const s = { profile, profileAt: 1 }; makePlan(s, now);
   const all = s.plan.weeks.flatMap(w => w.sessions);
@@ -18,4 +18,8 @@ test('Konto ohne GitHub-Zugang, Eingaben bleiben, Bericht ist fällig', () => {
   assert.equal(reportWeek(testData(now).training, '2026-12-29'), null);
   assert.equal(testData(new Date(2027, 0, 5)).training.plan.from, '2027-01-04');
 });
-test('abgelaufenes Ziel wird gemeldet', () => { const s = { profile: { ...profile, end: '2026-12-01' } }; makePlan(s, now); assert.match(s.problem, /Trainingsende/); });
+test('Phasen folgen der Saison', () => {
+  const s = { profile }; makePlan(s, now);
+  assert.deepEqual(s.plan.phases.map(p => [p.name, p.start, p.end]), [['Aufbau', '2026-12-29', '2027-03-31'], ['Saison', '2027-04-01', '2027-09-30']]);
+  const free = { profile: { ...profile, seasonStart: '', seasonEnd: '' } }; makePlan(free, now); assert.equal(free.plan.phases.length, 1);
+});

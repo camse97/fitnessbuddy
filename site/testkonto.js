@@ -32,7 +32,6 @@ export function testSend(payload, now = new Date()) {
 export function makePlan(state, now = new Date()) {
   const p = state.profile, today = iso(now), first = monday(today), last = addDays(first, 34);
   delete state.problem;
-  if (p.end < today) { state.problem = 'Dein Trainingsende ist erreicht. Trag unter „Angaben bearbeiten“ dein nächstes Ziel ein.'; return; }
   if (p.start > last) { state.problem = 'Dein Trainingsstart liegt mehr als fünf Wochen entfernt. Der Plan entsteht, sobald er näher rückt.'; return; }
   const free = p.minutes.map((m, i) => ({ m, i })).filter(x => x.m > 0), long = free.reduce((a, b) => b.m >= a.m ? b : a).i;
   const others = free.filter(x => x.i !== long).map(x => x.i), sport = (p.sport || 'Training').slice(0, 60);
@@ -50,20 +49,26 @@ export function makePlan(state, now = new Date()) {
     const start = addDays(first, 7 * w), sessions = [];
     for (const { m, i } of free) {
       const date = addDays(start, i), [name, title, intensity, share, details] = kinds[w === 3 && role(i) === 'hard' ? 'easy' : role(i)];
-      if (date < today || date < p.start || date > p.end) continue;
+      if (date < today || date < p.start) continue;
       sessions.push({ date, sport: name, title, minutes: Math.min(m, Math.max(20, Math.round(m * share * volume[w] / 5) * 5)), intensity, details });
     }
     return { start, focus: text, sessions };
   });
   weeks[0].sessions.unshift(...old.filter(s => s.date >= first));
   state.past = old.filter(s => s.date < first);
-  const middle = addDays(today, Math.max(7, Math.round((Date.parse(p.end) - Date.parse(today)) / 864e5 / 2))), n = (state.reports || []).length;
+  const n = (state.reports || []).length, phases = [], from = p.start > today ? p.start : today;
+  const phase = (name, start, end, focus) => { if (start <= end) phases.push({ name, start, end, focus }); };
+  const season = p.seasonStart && p.seasonEnd >= today;
+  if (season) {
+    phase('Aufbau', from, addDays(p.seasonStart, -1), 'Grundlage und Kraft, gegen Ende mehr Intensität.');
+    phase('Saison', p.seasonStart > from ? p.seasonStart : from, p.seasonEnd, 'Form halten, vor wichtigen Terminen weniger Umfang.');
+  } else phase('Aufbau', from, addDays(from, 180), 'Grundlage und Kraft, Schritt für Schritt mehr.');
   state.plan = {
     from: first, created: now.toISOString(), profileAt: state.profileAt, weeks,
     summary: `Beispielplan des Testkontos, nach festen Regeln gebaut und nicht von Claude. Er richtet sich nach deinen Zeiten und deinem Ziel: ${p.goal}`,
     assessment: 'Bei echten Personen beschreibt Claude hier den Stand anhand der Garmin-Werte.',
     changes: n ? `${n === 1 ? 'Ein Wochenbericht ist' : `${n} Wochenberichte sind`} gespeichert. Bei echten Personen passt Claude den Plan daran an.` : '',
-    phases: middle < p.end ? [{ name: 'Grundlage', start: today, end: middle, focus: 'Viel locker, dazu Kraft.' }, { name: 'Aufbau', start: addDays(middle, 1), end: p.end, focus: 'Mehr Intensität, näher am Ziel.' }] : [{ name: 'Aufbau', start: today, end: p.end, focus: 'Gezielt auf dein Ziel hin.' }],
+    phases,
     tips: [{ topic: 'Schlaf', text: 'Plane sieben bis acht Stunden ein.' }, { topic: 'Essen', text: 'Iss bei Einheiten über 90 Minuten unterwegs Kohlenhydrate.' }],
   };
   state.since ??= addDays(today, -21); // damit sich auch der Wochenbericht gleich ausprobieren lässt

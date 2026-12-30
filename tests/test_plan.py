@@ -12,7 +12,8 @@ import plan
 import sync
 
 TODAY = dt.date(2026, 12, 29)  # Dienstag
-PROFILE = {"sport": "Mountainbike", "goal": "Rennen", "start": "2026-12-01", "end": "2027-06-01", "minutes": [60, 90, 0, 60, 0, 240, 120], "build": "12"}
+PROFILE = {"sport": "Mountainbike", "goal": "Rennen", "start": "2026-12-01", "seasonStart": "2027-04-01", "seasonEnd": "2027-09-30", "minutes": [60, 90, 0, 60, 0, 240, 120],
+           "races": [{"what": "Rennen B", "date": "2027-06-01"}, {"what": "Ferien", "date": "2027-02-01"}, {"what": "ohne Datum", "date": ""}]}
 DATA = {"activities": [{"start": f"2026-12-{d:02} 08:00:00", "type": "cycling", "name": "Geheimer Ort", "dur": 3600, "load": 50, "z": [0, 3600, 0, 0, 0]} for d in range(1, 29)],
         "days": [{"d": "2026-12-28", "rhr": 48}], "hrv": [], "sleep": [{"d": "2026-12-28", "total": 27000, "score": 80}], "vo2": []}
 
@@ -33,10 +34,10 @@ def fresh():
 class PlanTest(unittest.TestCase):
     def test_update_is_checked_and_applied_once(self):
         state = fresh()
-        self.assertEqual(state["profile"]["build"], 12)
+        self.assertEqual([r["what"] for r in state["profile"]["races"]], ["Ferien", "Rennen B"])
         self.assertFalse(plan.apply_update(state, {"at": 10, "profile": PROFILE | {"goal": "alt"}}))
         self.assertEqual(state["profile"]["goal"], "Rennen")
-        for bad in ({"goal": ""}, {"end": "2026-01-01"}, {"start": "morgen"}, {"minutes": [0] * 7}):
+        for bad in ({"goal": ""}, {"seasonEnd": "2026-01-01"}, {"start": "morgen"}, {"minutes": [0] * 7}):
             with self.assertRaises(plan.PlanError):
                 plan.apply_update({}, {"at": 1, "profile": PROFILE | bad})
 
@@ -76,6 +77,13 @@ class PlanTest(unittest.TestCase):
             with self.assertRaises(plan.PlanError):
                 plan.make(state, DATA, TODAY, "k", ask=lambda *_, bad=bad: bad)
             self.assertNotIn("plan", state)
+
+    def test_older_profile_still_works(self):
+        state = {"profile": PROFILE | {"end": "2026-01-01", "races": "Rennen im Juni", "build": 12, "hold": None}, "profileAt": 1}
+        self.assertEqual(json.loads(plan.question(state, DATA, TODAY))["wettkaempfe_und_termine"], "Rennen im Juni")
+        self.assertNotIn("aufbauphase", plan.question(state, DATA, TODAY))
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        self.assertEqual(json.loads(plan.question(fresh(), DATA, TODAY))["wettkaempfe_und_termine"][0], {"was": "Ferien", "datum": "2027-02-01"})
 
     def test_prefs_are_limited_and_do_not_trigger_a_plan(self):
         state, rows = {}, [{"sport": f"S{i}", "times": 999, "days": 365} for i in range(7)] + [{"sport": "", "times": 1}]
