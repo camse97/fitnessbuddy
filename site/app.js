@@ -31,6 +31,17 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
+// Angewählter Balken oder Punkt: Die Werte bewegen sich beim Scrollen mit und verschwinden, sobald er aus dem Bild ist.
+let picked = null;
+function placeTip() {
+  if (!picked) return;
+  const tip = $('tip'), b = picked.g.getBoundingClientRect(), x = b.left + picked.x, y = b.top + picked.y;
+  if (!picked.g.isConnected || y < 0 || y > innerHeight) return picked.clear();
+  tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, x + 14)) + 'px';
+  tip.style.top = Math.max(8, y - tip.offsetHeight - 14) + 'px';
+}
+addEventListener('scroll', placeTip, { passive: true });
+document.addEventListener('pointerdown', e => { if (picked && !picked.g.contains(e.target)) picked.clear(); });
 function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, current = null, currentName = 'Diese Woche', extra = () => null, top = null, empty = 'Für diesen Zeitraum gibt es hier keine Werte.' }) {
   // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
   const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
@@ -95,21 +106,32 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     }
   };
   const show = (i, cx, cy) => {
+    if (i != null && picked?.g !== g) { picked?.clear(); picked = { g, clear: () => show(null) }; }
     if (i !== at) { at = i; g.draw(); }
-    const tip = $('tip'); tip.hidden = i == null; if (i == null) return;
+    if (picked?.g !== g) return; // die Werte gehören inzwischen zu einem anderen Diagramm
+    const tip = $('tip'); tip.hidden = i == null; if (i == null) { picked = null; return; }
     tip.replaceChildren(el('div', { textContent: (label === short ? long : label)(x[i]) }));
     const row = (name, v, color) => { if (v == null && series.length > 1) return; const k = el('i'); k.style.background = color; tip.append(el('div', {}, k, el('b', { textContent: `${nf(v, digits)}${v == null ? '' : unit}` }), name)); };
     const some = bars && sum(i) > 0; // bei Balken nur, was an diesem Tag vorkommt
     series.filter(s => !some || s.vals[i] > 0).forEach(s => row(s.name, s.vals[i], s.color));
     if (band && band.lo[i] != null) tip.append(el('div', { textContent: `${band.name}: ${nf(band.lo[i])}–${nf(band.hi[i])}${unit}` }));
     const more = extra(i); if (more) tip.append(el('div', { textContent: more }));
-    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, cx + 14)) + 'px';
-    tip.style.top = Math.max(8, cy - tip.offsetHeight - 14) + 'px';
+    const b = g.getBoundingClientRect(); picked.x = cx - b.left; picked.y = cy - b.top; placeTip();
   };
   const point = e => { if (!geo) return; const b = g.getBoundingClientRect(); show(Math.max(0, Math.min(geo.n - 1, Math.floor((e.clientX - b.left - geo.L) / geo.slot))), e.clientX, e.clientY); };
-  g.addEventListener('pointermove', point); g.addEventListener('pointerdown', point);
-  g.addEventListener('pointerleave', () => show(null)); g.addEventListener('blur', () => show(null));
+  // Maus: Werte unter dem Zeiger. Finger: antippen oder seitlich ziehen, danach bleiben sie stehen. Senkrechtes Wischen scrollt nur.
+  let finger = null;
+  const lift = () => { clearTimeout(finger?.timer); finger = null; };
+  g.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') return point(e); lift(); finger = { x: e.clientX, timer: setTimeout(() => { if (finger) finger.on = true; point(e); }, 150) }; });
+  g.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') return point(e); if (finger && (finger.on || Math.abs(e.clientX - finger.x) > 8)) { finger.on = true; clearTimeout(finger.timer); point(e); } });
+  g.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse' && finger) { lift(); point(e); } });
+  g.addEventListener('pointercancel', lift);
+  g.addEventListener('pointerdown', () => g.classList.add('pointer')); // Rahmen nur bei Bedienung mit der Tastatur
+  g.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') show(null); });
+  g.addEventListener('contextmenu', e => { if (e.pointerType !== 'mouse') e.preventDefault(); });
+  g.addEventListener('blur', () => show(null));
   g.addEventListener('keydown', e => {
+    g.classList.remove('pointer');
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!step || !geo) return; e.preventDefault();
     const i = Math.max(0, Math.min(x.length - 1, (at ?? x.length) + step)), b = g.getBoundingClientRect(); show(i, b.left + geo.px(i), b.top + 60);
   });
