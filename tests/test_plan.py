@@ -133,6 +133,20 @@ class PlanTest(unittest.TestCase):
         after = dt.date.fromisoformat(state["peakRace"].split("|")[1]) + dt.timedelta(days=1)
         self.assertIsNone(plan.peak_wanted(state, after))
 
+    def test_monday_replans_with_what_was_done(self):
+        state, seen = fresh(), []
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        planned = [s for w in state["plan"]["weeks"] for s in w["sessions"]]
+        following = plan.monday(TODAY) + dt.timedelta(days=7)
+        self.assertFalse(plan.due(state, following - dt.timedelta(days=1)))
+        self.assertTrue(plan.due(state, following))
+        sunday = following - dt.timedelta(days=1)
+        data = {"activities": [{"start": f"{sunday} 18:00:00", "dur": 5400, "load": 80}]}
+        plan.make(state, data, following, "k", ask=lambda _, content: seen.append(json.loads(content)) or answer(following))
+        want = sum(s["minutes"] for s in planned if s["date"] < following.isoformat())
+        self.assertEqual(seen[0]["geplant_und_gemacht"], [{"woche_ab": plan.monday(TODAY).isoformat(), "geplant": want, "gemacht": 90}])
+        self.assertEqual(state["plan"]["from"], following.isoformat())
+
     def test_hours_needed_for_a_goal(self):
         acts = [{"start": f"{TODAY - dt.timedelta(days=i)} 08:00:00", "dur": 3600, "load": 50} for i in range(100)]
         state = {"profile": {"races": [{"what": "x", "date": (TODAY + dt.timedelta(days=200)).isoformat()}]}}

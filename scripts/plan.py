@@ -263,7 +263,8 @@ So planst du:
 - Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist: Umfang braucht einen Grund, etwa den gewünschten Höhepunkt. Plane mindestens einen Ruhetag pro Woche.
 - Berücksichtige die bevorzugten Sportarten und ihre gewünschte Häufigkeit, soweit sie zum Ziel, zur Zeit und zur Erholung passen.
 - Weitere Sportarten und Verpflichtungen zählen zur Belastung. Plane regelmässige Termine der Person als Einheit ein.
-- Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Vergleiche Geplantes mit Absolviertem. Verpasste Einheiten werden nicht nachgeholt.
+- Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Verpasste einzelne Einheiten werden nicht nachgeholt.
+- Jeder neue Plan ist eine Kurskorrektur. geplant_und_gemacht stellt je Woche die geplanten den laut Garmin gemachten Minuten gegenüber, formkurve zeigt, wo die Person heute steht. Passe danach alle sechs Wochen und den ganzen Ausblick an, damit die Ziele wieder erreichbar werden: Bei Rückstand verteilst du den nötigen Aufbau gesund auf die verbleibenden Wochen, bei Vorsprung oder Übermüdung nimmst du zurück. Hat die Person wiederholt weniger gemacht als geplant, plane realistischer und setze die wichtigsten Einheiten zuerst. changes nennt, was gemacht wurde und was du deshalb änderst.
 - Bei Schmerzen, Krankheitstagen, Krankheitszeichen oder gesundheitlichen Einschränkungen planst du zurückhaltend und empfiehlst ärztliche oder physiotherapeutische Abklärung. Stelle keine Diagnosen.
 - Plane nichts vor heute oder vor dem Trainingsstart.
 
@@ -385,8 +386,10 @@ def question(state, data, today):
              "beschwerden": r["pain"], "bericht": r["text"], "naechste_woche": r["next"]}
             for r in state.get("reports", [])[-6:]
         ],
+        "geplant_und_gemacht": compared(state, data, today),
         "bisher_geplante_einheiten": [{k: s[k] for k in ("date", "sport", "title", "minutes", "intensity")} for s in seen],
-        "letzter_plan": {"phasen": old["phases"], "kommende_wochen": [{"ab": w["start"], "schwerpunkt": w["focus"]} for w in old["weeks"]]} if old else None,
+        "letzter_plan": {"phasen": old["phases"], "kommende_wochen": [{"ab": w["start"], "schwerpunkt": w["focus"]} for w in old["weeks"]],
+                         "ausblick": [{"ab": w["start"], "minuten": sum(s["minutes"] for s in w["sports"])} for w in old.get("outlook", [])]} if old else None,
     }, ensure_ascii=False)
 
 
@@ -395,6 +398,20 @@ def sessions_until(state, today):
     old = [s for w in (state.get("plan") or {}).get("weeks", []) for s in w["sessions"]]
     low = (monday(today) - dt.timedelta(weeks=4)).isoformat()
     return [s for s in [*state.get("past", []), *old] if low <= s["date"] < today.isoformat()]
+
+
+def compared(state, data, today):
+    """Geplante und gemachte Minuten der letzten Wochen, jeweils nur Tage vor heute."""
+    rows, planned = {}, sessions_until(state, today)
+    if not planned:
+        return []
+    begin = min(s["date"] for s in planned)
+    for s in planned:
+        rows.setdefault(monday(dt.date.fromisoformat(s["date"])).isoformat(), [0, 0])[0] += s["minutes"]
+    for a in data.get("activities", []):
+        if begin <= (d := a["start"][:10]) < today.isoformat():
+            rows.setdefault(monday(dt.date.fromisoformat(d)).isoformat(), [0, 0])[1] += round((a.get("dur") or 0) / 60)
+    return [{"woche_ab": w, "geplant": p, "gemacht": g} for w, (p, g) in sorted(rows.items())]
 
 
 def ask_claude(api_key, content):
