@@ -141,6 +141,7 @@ function widget(key, build) {
 }
 function showRanges() {
   const name = location.hash.slice(1), list = name === 'aktivitaeten';
+  $('ranges').classList.toggle('list', list);
   $('ranges').querySelector('span').textContent = list ? 'Zeitraum' : 'Alle Diagramme';
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days && (list || !Object.values(own).some(n => n !== days))));
 }
@@ -182,7 +183,7 @@ function reportHint() {
   return week && el('section', { className: 'wide notice' }, el('p', {}, 'Dein Wochenbericht fehlt noch. ', el('a', { href: '#plan', textContent: 'Bericht ausfüllen' })));
 }
 // ---------- Bevorzugte Sportarten und Ziele ----------
-let editing = null, pending = null, undo = null, saved = ''; // pending: gewählt, aber noch nicht im veröffentlichten Stand
+let editing = null, pending = null, saved = '', failed = false; // pending: gewählt, aber noch nicht im veröffentlichten Stand
 const banner = name => { document.documentElement.dataset.banner = name; };
 const goals = () => data.training?.prefs?.sports ?? (data.guest ? ownRhythm(data.activities, today()) : RHYTHM);
 // Auswahl mit Suche: `counts` stellt Sportarten mit Einheiten voran, `taken` lässt sich nicht erneut wählen.
@@ -214,28 +215,42 @@ function pickSport({ value, counts = {}, taken = [], pick }) {
 const countSports = list => { const n = {}; for (const a of list) for (const k of chain(kind(a))) if (k !== OTHER) n[k] = (n[k] || 0) + 1; return n; };
 const isNew = () => !!data.guest && !data.training?.prefs;
 function editButton() {
-  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'uebersicht'; return; } editing = structuredClone(goals()); saved = ''; undo = null; render(); } });
+  return el('button', { textContent: 'Sportarten und Ziele bearbeiten', onclick: () => { if (isNew()) { location.hash = 'uebersicht'; return; } editing = structuredClone(goals()); saved = ''; render(); } });
 }
 function savedNote() {
   const status = el('span', { id: 'saved' }, el('span', { className: 'note', textContent: saved })); status.setAttribute('role', 'status');
-  if (pending && saved && !saved.startsWith('Gilt')) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
-  if (undo) status.prepend(el('span', { textContent: `${undo.name} entfernt. ` }), el('button', { textContent: 'Rückgängig', onclick: () => savePrefs(undo.sports) }), ' ');
+  if (pending && failed) status.append(' ', el('button', { textContent: 'Erneut speichern', onclick: () => savePrefs(pending.sports) }));
   return status;
 }
-async function savePrefs(sports, back = null) {
-  pending = { sports }; editing = null; only = null; undo = back;
-  data.training = { ...data.training, prefs: pending };
-  const say = message => { saved = message; const live = $('saved'); if (live) live.querySelector('.note').textContent = message; };
-  const text = 'Gilt ab sofort. Wird für deine anderen Geräte gespeichert …', mine = pending;
-  saved = text; render();
+// Bis GitHub die Auswahl übernommen hat, merkt sie sich dieser Tab, damit ein Neuladen sie nicht zurücksetzt.
+const waiting = {
+  get() { try { const w = JSON.parse(sessionStorage.fitnessbudyPrefs || 'null'); return w && Date.now() - w.at < 18e5 ? w : null; } catch { return null; } },
+  set(w) { try { if (w) sessionStorage.fitnessbudyPrefs = JSON.stringify(w); else delete sessionStorage.fitnessbudyPrefs; } catch { /* privat */ } },
+};
+// Kurze Einblendung am unteren Rand, etwa zum Rückgängigmachen.
+let toastTimer;
+function toast(text, action, onclick) {
+  const box = $('toast'), hide = () => { box.replaceChildren(); }, later = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, 8000); };
+  box.replaceChildren(el('div', {}, el('span', { textContent: text }), el('button', { type: 'button', textContent: action, onclick: () => { hide(); onclick(); } })));
+  box.onpointerenter = () => clearTimeout(toastTimer); box.onpointerleave = later; later();
+}
+async function savePrefs(sports) {
+  const mine = pending = { sports }, at = Date.now(); editing = null; only = null; saved = ''; failed = false;
+  if (!data.test) waiting.set({ at, prefs: mine });
+  data.training = { ...data.training, prefs: mine };
+  const say = message => { if (pending && pending !== mine) return; saved = message; const live = $('saved'); if (live) live.querySelector('.note').textContent = message; };
+  render();
   await pause(1500); // mehrere schnelle Änderungen zusammen senden
   if (pending !== mine) return;
-  const ok = await send({ prefs: mine }, say, text);
+  const ok = await send({ prefs: mine }, say, '', () => { if (!data.test && pending === mine) waiting.set({ at, prefs: mine, sent: true }); });
   if (pending && pending !== mine) return; // inzwischen erneut geändert
-  if (ok) saved = 'Gespeichert.';
-  render();
+  failed = !ok; if (failed) render();
 }
-const removeSport = name => savePrefs(goals().filter(g => g.sport !== name), { name, sports: goals() });
+function removeSport(name) {
+  const before = goals();
+  savePrefs(before.filter(g => g.sport !== name));
+  toast(`${name} entfernt`, 'Rückgängig', () => savePrefs(before));
+}
 const SPANS = [[7, 'Woche'], [14, '2 Wochen'], [30, 'Monat'], [365, 'Jahr']];
 function prefsForm(first) {
   const rows = editing, counts = countSports(data.activities);
@@ -337,12 +352,12 @@ const views = {
     // Das kleine × nimmt eine Sportart aus der eigenen Auswahl, bei einer nur gesuchten hebt es den Filter auf.
     const removable = (k, onclick) => { const x = el('button', { className: 'x', textContent: '×', title: `${k} entfernen`, onclick }); x.setAttribute('aria-label', `${k} entfernen`); return el('span', { className: 'chip' }, chip(k), x); };
     const extra = only && !filters.includes(only) && !(mine.includes(BIKE) && BIKES.includes(only)) ? removable(only, () => pick(null)) : null;
-    const chips = el('div', { className: 'filters' }, el('div', { className: 'chips' }, chip(null), ...mine.map(k => isNew() ? chip(k) : removable(k, () => removeSport(k))), chip(OTHER), extra,
+    const chips = el('div', { className: 'filters' }, el('span', { className: 'name', textContent: 'Sportart' }), el('div', { className: 'chips' }, chip(null), ...mine.map(k => isNew() ? chip(k) : removable(k, () => removeSport(k))), chip(OTHER), extra,
       el('button', { className: 'find', textContent: 'Sportart suchen', onclick: () => pickSport({ value: only, counts: countSports(inRange), pick }) })));
     // „Rad allgemein“ lässt sich nach Radart aufteilen.
     if (mine.includes(BIKE) && only && chain(only).includes(BIKE)) chips.append(el('div', { className: 'chips sub' }, el('span', { textContent: 'Radart' }), ...BIKES.slice(0, 3).filter(k => !mine.includes(k)).map(k => { const b = chip(k); b.onclick = () => pick(only === k ? BIKE : k); return b; })));
     const edit = editing && !isNew() ? prefsForm(false) : null;
-    if (!edit) chips.append(el('div', { className: 'weeknav' }, editButton(), savedNote()));
+    if (!edit) { const b = editButton(); b.textContent = 'Bearbeiten'; b.title = 'Sportarten und Ziele bearbeiten'; b.classList.add('quiet'); chips.append(b, savedNote()); }
     const sum = k => list.reduce((t, a) => t + (a[k] || 0), 0);
     const pace = a => !a.dist || !a.dur ? '' : top(a) !== BIKE && top(a) !== 'Joggen' ? '' : top(a) === 'Joggen' ? `${hm(a.dur / a.dist * 1000 * 60)} /km` : `${nf(a.dist / a.dur * 3.6, 1)} km/h`;
     const rows = list.slice(0, shown).map(a => [long(a.start), a.name || 'Aktivität', kind(a), hm(a.dur || 0) + ' h', a.dist ? nf(a.dist / 1000, 1) + ' km' : '', pace(a), a.hr ? nf(a.hr) + ' bpm' : '', a.elev ? nf(a.elev) + ' m' : '', nf(loadOf(a))]);
@@ -373,7 +388,11 @@ function head() {
   $('signals').replaceChildren(...a.signals.map(s => el('div', { className: s.bad ? 'bad' : '' }, el('dt', { textContent: s.name }), el('dd', { textContent: s.value }), el('p', { textContent: s.why }))));
 }
 function start(d) {
-  data = d; if (pending) data.training = { ...data.training, prefs: pending };
+  data = d;
+  const w = d.test || d.demo ? null : waiting.get();
+  if (w && (d.training?.seen?.prefs || 0) >= w.at) waiting.set(null);
+  else if (w && !pending) { pending = w.prefs; if (!w.sent) setTimeout(() => savePrefs(w.prefs.sports)); }
+  if (pending) data.training = { ...data.training, prefs: pending };
   banner(!data.guest && !data.demo ? 'mine' : 'beach'); fit = fitness(data.activities, today());
   const names = { days: 'Tageswerte', sleep: 'Schlaf', hrv: 'HRV', vo2: 'VO₂max' };
   const last = rows => rows.map(r => (r.start || r.d).slice(0, 10)).sort().at(-1);
@@ -426,7 +445,7 @@ function lock(box) {
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
 const link = (href, textContent) => el('a', { href, textContent, target: '_blank', rel: 'noopener' });
 // Startet den Ablauf bei GitHub und wartet, bis ein Stand online ist, der `arrived` erfüllt.
-async function run(say, inputs, arrived, minutes) {
+async function run(say, inputs, arrived, minutes, accepted = () => {}) {
   const r = data.refresh;
   const api = (path, init = {}) => fetch(`https://api.github.com/repos/${r.repo}/actions/${path}`, { ...init, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${r.token}` } });
   try {
@@ -435,6 +454,7 @@ async function run(say, inputs, arrived, minutes) {
     const res = await api('workflows/dashboard.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) });
     if (res.status === 401 || res.status === 403 || res.status === 404) return say('GitHub lehnt den Zugang ab, vermutlich ist der Schlüssel für diesen Knopf abgelaufen.');
     if (!res.ok) return say(`GitHub konnte nicht starten (Fehler ${res.status}).`);
+    accepted();
     while (Date.now() - began < minutes * 60e3) {
       await pause(6000);
       const next = await fetch(`data.enc.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
@@ -462,10 +482,10 @@ async function refresh() {
   $('refresh').disabled = false;
 }
 // Schickt Angaben oder Bericht an den Ablauf, verschlüsselt mit dem eigenen Schlüssel.
-async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …') {
+async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann einige Minuten dauern, lass die Seite offen …', accepted = () => {}) {
   if (data.demo) return say('Das sind Beispieldaten. Melde dich an, um einen Plan zu erstellen.');
   if (data.test) {
-    say(text); await pause(1500); testSend(payload);
+    say(text); await pause(500); testSend(payload); accepted();
     if (payload.prefs && payload.prefs === pending) pending = null;
     start(testData()); return true;
   }
@@ -476,7 +496,7 @@ async function send(payload, say, text = 'Wird gespeichert und geplant. Das kann
   const update = `${b64(iv)}.${b64(sealed)}`;
   if (update.length > 60000) return say('Der Text ist zu lang. Kürze ihn etwas.');
   say(text);
-  const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.seen?.[what] || 0) >= at, 12);
+  const plain = await run((...parts) => say(parts.map(p => p.textContent ?? p).join('')), { update }, d => (d.training?.seen?.[what] || 0) >= at, 12, accepted);
   if (!plain) return false;
   if (what === 'prefs' && payload.prefs === pending) pending = null;
   start(plain);
@@ -513,7 +533,7 @@ try {
 } catch { /* privat */ }
 $('refresh').onclick = refresh;
 $('reset').onclick = () => { testReset(); location.hash = 'uebersicht'; location.reload(); };
-$('logout').onclick = async () => { await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
+$('logout').onclick = async () => { waiting.set(null); await store('readwrite', s => s.delete('key')).catch(() => {}); location.reload(); };
 addEventListener('hashchange', render);
 render();
 newest();
