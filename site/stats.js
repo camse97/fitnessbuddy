@@ -62,6 +62,18 @@ export function fitness(activities, to) {
   });
 }
 
+// Sportarten fürs Stunden-Diagramm: die eigenen, dann jede weitere gemachte nach Dauer.
+// Mehr als `max` Farben kann niemand unterscheiden, deshalb gehen nur die kleinsten darüber hinaus in „Anderes“.
+export function hourSports(activities, own, max = 8) {
+  const sum = {}, used = new Set();
+  for (const a of activities) {
+    const mine = bucket(a, own);
+    if (mine !== OTHER) used.add(mine); else if (kind(a) !== OTHER) sum[kind(a)] = (sum[kind(a)] || 0) + (a.dur || 0);
+  }
+  const more = Object.keys(sum).sort((x, y) => sum[y] - sum[x]), room = max - used.size;
+  return { names: [...own.filter(n => used.has(n)), ...more.slice(0, room)], rest: more.slice(room) };
+}
+
 // Je Woche oder bei `step` 1 je Tag: Stunden nach `names` und „Anderes“, Höhenmeter je Radart, Stunden je Pulsbereich.
 export function weeks(activities, from, to, names = [], step = 7) {
   const out = [];

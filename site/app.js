@@ -1,5 +1,5 @@
 import { demoData } from './demo.js';
-import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, headline, openGoals, range, reportWeek } from './stats.js';
+import { iso, day, addDays, mean, rhythm, ownRhythm, RHYTHM, MAX_SPORTS, BIKES, loadOf, fitness, weeks, advice, hourSports, headline, openGoals, range, reportWeek } from './stats.js';
 import { testReset, testData, testSend } from './testkonto.js';
 import { planView } from './plan.js';
 import { OTHER, BIKE, GROUPS, kind, chain, matches, top, bucket } from './sports.js';
@@ -88,16 +88,17 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     const tip = $('tip'); tip.hidden = i == null; if (i == null) return;
     tip.replaceChildren(el('div', { textContent: (label === short ? long : label)(x[i]) }));
     const row = (name, v, color) => { if (v == null && series.length > 1) return; const k = el('i'); k.style.background = color; tip.append(el('div', {}, k, el('b', { textContent: `${nf(v, digits)}${v == null ? '' : unit}` }), name)); };
-    series.forEach(s => row(s.name, s.vals[i], s.color));
+    const some = bars && sum(i) > 0; // bei Balken nur, was an diesem Tag vorkommt
+    series.filter(s => !some || s.vals[i] > 0).forEach(s => row(s.name, s.vals[i], s.color));
     if (band && band.lo[i] != null) tip.append(el('div', { textContent: `${band.name}: ${nf(band.lo[i])}–${nf(band.hi[i])}${unit}` }));
     tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, cx + 14)) + 'px';
     tip.style.top = Math.max(8, cy - tip.offsetHeight - 14) + 'px';
   };
-  const point = e => { const b = g.getBoundingClientRect(); show(Math.max(0, Math.min(geo.n - 1, Math.floor((e.clientX - b.left - geo.L) / geo.slot))), e.clientX, e.clientY); };
+  const point = e => { if (!geo) return; const b = g.getBoundingClientRect(); show(Math.max(0, Math.min(geo.n - 1, Math.floor((e.clientX - b.left - geo.L) / geo.slot))), e.clientX, e.clientY); };
   g.addEventListener('pointermove', point); g.addEventListener('pointerdown', point);
   g.addEventListener('pointerleave', () => show(null)); g.addEventListener('blur', () => show(null));
   g.addEventListener('keydown', e => {
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!step) return; e.preventDefault();
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!step || !geo) return; e.preventDefault();
     const i = Math.max(0, Math.min(x.length - 1, (at ?? x.length) + step)), b = g.getBoundingClientRect(); show(i, b.left + geo.px(i), b.top + 60);
   });
   sizes.observe(g);
@@ -166,7 +167,15 @@ function dailyChart(kind, n) {
     : { ...base, title: 'Kalorienverbrauch pro Tag', note: `${per}Im Schnitt ${nf(full('kcal'))} kcal, davon ${nf(full('active'))} durch Bewegung.`, unit: ' kcal',
       series: [{ name: 'Ruheverbrauch', color: COLORS[0], vals: kcal.map((k, i) => k == null ? null : k - (active[i] || 0)) }, { name: 'Bewegung', color: COLORS[1], vals: active }] };
 }
-const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
+const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
+// Jede Sportart behält möglichst in jedem Zeitraum ihre Farbe: eigene zuerst, dann die übrigen des letzten Jahres.
+function sportColors(names, mine) {
+  const order = [...mine, ...hourSports(data.activities, mine, Infinity).names.filter(n => !mine.includes(n))], taken = new Set();
+  return new Map([...names].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(n => {
+    let i = order.indexOf(n) % COLORS.length; while (taken.has(i)) i = (i + 1) % COLORS.length;
+    taken.add(i); return [n, COLORS[i]];
+  }));
+}
 const stack = (rows, part, keys) => keys.map((k, i) => ({ name: k, color: k === OTHER ? 'var(--axis)' : COLORS[i], vals: rows.map(r => r[part][k]) })).filter(s => s.vals.some(v => v > 0));
 function reportHint() {
   const week = reportWeek(data.training, today());
@@ -276,7 +285,7 @@ const views = {
   uebersicht() {
     const mine = goals().map(g => g.sport);
     // Bis einen Monat ein Balken je Tag, darüber je Woche.
-    const bars = n => { const daily = n <= 30, w = weeks(data.activities, from(n), today(), mine, daily ? 1 : 7); return { daily, w, base: { x: w.map(r => r.w), label: daily ? short : d => 'ab ' + short(d), bars: true } }; };
+    const bars = (n, names = []) => { const daily = n <= 30, w = weeks(data.activities, from(n), today(), names, daily ? 1 : 7); return { daily, w, base: { x: w.map(r => r.w), label: daily ? short : d => 'ab ' + short(d), bars: true } }; };
     const amount = (daily, w, value, digits, unit) => { const all = w.map(value), sum = all.reduce((t, v) => t + v, 0); return daily ? `Zusammen ${nf(sum, digits)} ${unit}.` : `Im Schnitt ${nf(mean(w.filter(r => !r.running).map(value)), digits)} ${unit}, ohne die laufende Woche.`; };
     const total = part => r => Object.values(r[part]).reduce((t, v) => t + v, 0);
     const out = [widget('fitness', n => {
@@ -286,8 +295,8 @@ const views = {
         note: `Fitness ${nf(a)} auf ${nf(b)}, aktuelle Form ${form > 0 ? '+' : ''}${nf(form)}. Liegt die Ermüdung über der Fitness, trainierst du gerade mehr als gewohnt.`,
         x: f.map(r => r.d), zero: true, series: [{ name: 'Fitness (42 Tage)', color: 'var(--s1)', vals: f.map(r => r.fit) }, { name: 'Ermüdung (7 Tage)', color: 'var(--s2)', vals: f.map(r => r.tired) }] };
     }), widget('hours', n => {
-      const { daily, w, base } = bars(n);
-      return { ...base, title: `Stunden pro ${daily ? 'Tag' : 'Woche'}`, note: amount(daily, w, total('hours'), 1, 'Stunden'), digits: 1, unit: ' h', series: stack(w, 'hours', [...mine, OTHER]) };
+      const first = bars(n).w[0].w, { names, rest } = hourSports(data.activities.filter(a => a.start.slice(0, 10) >= first), mine), { daily, w, base } = bars(n, names), colors = sportColors(names, mine);
+      return { ...base, title: `Stunden pro ${daily ? 'Tag' : 'Woche'}`, note: amount(daily, w, total('hours'), 1, 'Stunden') + (rest.length ? ` „Anderes“: ${rest.join(', ')}.` : ''), digits: 1, unit: ' h', series: stack(w, 'hours', [...names, OTHER]).map(s => ({ ...s, color: colors.get(s.name) ?? s.color })) };
     })];
     if (data.activities.some(a => top(a) === BIKE && a.elev > 0)) out.push(widget('climb', n => {
       const { daily, w, base } = bars(n);
