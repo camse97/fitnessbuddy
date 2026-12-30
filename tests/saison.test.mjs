@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { season, loadPerHour } from '../site/stats.js';
+import { season, loadPerHour, lastYear, peakLevels, addDays } from '../site/stats.js';
 import { named } from '../site/sports.js';
 
 test('Saison: erst gemacht, dann geplant, dann Ausblick', () => {
@@ -15,4 +15,13 @@ test('Namen aus dem Plan werden vereinheitlicht', () => {
 test('Belastung je Stunde', () => {
   const a = Array.from({ length: 6 }, () => ({ start: '2026-12-20 08:00:00', dur: 3600, load: 60 }));
   assert.equal(loadPerHour(a, '2026-12-30'), 60); assert.equal(loadPerHour(a.slice(0, 2), '2026-12-30'), null);
+});
+test('Stufen richten sich nach dem Höchstwert des letzten Jahres', () => {
+  const { list, max } = peakLevels(47, 123);
+  assert.deepEqual(list.map(x => x[1]), [47, 105, 123, 135, 148]); assert.ok(max >= 170);
+  assert.deepEqual(peakLevels(100, 100).list.map(x => x[0]), ['Wie letztes Jahr', 'Etwas höher', 'Deutlich höher']);
+});
+test('Höchstwert zählt nur das letzte Jahr und nennt die Stunden davor', () => {
+  const a = Array.from({ length: 420 }, (_, i) => ({ start: addDays('2026-12-30', -i) + ' 08:00:00', dur: 3600, load: i > 380 ? 120 : i > 100 && i < 200 ? 120 : 40 })), y = lastYear(a, '2026-12-30');
+  assert.equal(y.curve.length, 365); assert.equal(y.at, addDays('2026-12-30', -101)); assert.equal(y.hours, 7); assert.ok(y.now < y.best);
 });

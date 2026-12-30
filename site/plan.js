@@ -1,6 +1,6 @@
 // Ansicht „Plan“: Fragebogen, Wochenbericht und Trainingsplan. Alles Fremde landet nur als Text im DOM.
 import { OTHER, named } from './sports.js';
-import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour } from './stats.js';
+import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels } from './stats.js';
 
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const TIMES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
@@ -86,16 +86,21 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     });
     const born = el('input', { type: 'number', min: 1900, max: new Date().getFullYear(), inputMode: 'numeric', value: p.born ?? '' }); born.oninput = () => { p.born = born.value ? +born.value : null; };
     // Ambition: gewünschte Spitzenfitness, Zeit pro Woche und Stellenwert des Sports
-    const curve = fitness(data.activities, today()), fit = Math.round(curve.at(-1)?.fit ?? 30), best = Math.round(Math.max(fit, ...curve.slice(-365).map(x => x.fit))), perHour = loadPerHour(data.activities, today());
+    const year = lastYear(data.activities, today()), fit = year?.now ?? 30, best = year?.best ?? fit, perHour = loadPerHour(data.activities, today()), levels = peakLevels(fit, best);
     const need = f => perHour ? f * 7 / perHour : null, hoursText = h => h.toLocaleString('de-DE', { maximumFractionDigits: 1 });
-    const read = el('strong'), told = el('p'), slide = el('input', { type: 'range', min: Math.max(10, Math.round(fit * .7)), max: Math.min(200, Math.max(100, Math.round(fit * 1.8))), step: 1 }); slide.setAttribute('aria-label', 'Gewünschte Spitzenfitness');
-    const presets = [['Claude entscheidet', null], ['Halten', fit], ['Etwas steigern', Math.round(fit * 1.15)], ['Deutlich steigern', Math.round(fit * 1.3)], ['Ans Limit', Math.round(fit * 1.5)]].map(([textContent, v]) => { const b = el('button', { type: 'button', textContent, onclick: () => { p.peak = v; showPeak(); } }); b.value = v ?? ''; return b; });
+    const read = el('strong'), told = el('p'), slide = el('input', { type: 'range', min: Math.min(levels.min, p.peak ?? Infinity), max: Math.max(levels.max, p.peak ?? 0), step: 1 }); slide.setAttribute('aria-label', 'Gewünschte Spitzenfitness');
+    const presets = [['Claude entscheidet', null], ...levels.list].map(([name, v]) => { const b = el('button', { type: 'button', onclick: () => { p.peak = v; showPeak(); } }, name, v == null ? null : el('b', { textContent: v })); b.value = v ?? ''; return b; });
+    const wish = { name: 'Dein Wunsch', color: 'var(--s2)', dash: true, vals: [] }, past = year?.curve ?? [];
+    const history = past.length ? chart({ title: 'Deine Fitness im letzten Jahr', note: `Heute ${fit}. Am fittesten warst du am ${full(year.at)} mit ${best}, nach sechs Wochen mit im Schnitt ${hoursText(year.hours)} Stunden Training pro Woche.`, x: past.map(x => x.d), zero: true, top: +slide.max,
+      series: [{ name: 'Deine Fitness', color: 'var(--s1)', vals: past.map(x => x.fit) }, wish], marks: [{ i: past.findIndex(x => x.d === year.at), text: `Höchstwert ${best}` }] }) : null;
+    history?.classList.add('history');
     const hours = el('input', { type: 'number', min: 1, max: 40, step: .5, inputMode: 'decimal', value: p.hours ?? '' }); hours.setAttribute('aria-label', 'Stunden pro Woche');
     function showPeak() {
-      slide.value = p.peak ?? fit; slide.classList.toggle('unset', p.peak == null); read.textContent = p.peak ?? 'offen';
+      slide.value = p.peak ?? best; slide.classList.toggle('unset', p.peak == null); read.textContent = p.peak ?? 'offen';
       presets.forEach(b => b.setAttribute('aria-pressed', b.value === String(p.peak ?? '')));
-      const diff = p.peak - fit, h = p.peak == null ? null : need(p.peak), tight = h && p.hours && h > p.hours * 1.1;
-      told.textContent = `Heute ${fit}, höchster Wert im letzten Jahr ${best}.` + (p.peak == null ? ' Claude schlägt ein Niveau vor, das zu deiner Zeit und deinem Stand passt.' : ` Dein Wunsch ist ${diff > 0 ? `${diff} mehr als heute` : diff < 0 ? `${-diff} weniger als heute` : 'gleich wie heute'}.${h ? ` Um ihn zu halten, brauchst du bei deiner üblichen Intensität rund ${hoursText(h)} Stunden pro Woche${tight ? `. Das ist mehr als die ${hoursText(p.hours)} Stunden, die du investieren willst` : ''}.` : ''}`);
+      wish.vals = past.map(() => p.peak ?? null); history?.querySelector('svg.chart').draw();
+      const h = p.peak == null ? null : need(p.peak), tight = h && p.hours && h > p.hours * 1.1, part = Math.round((p.peak / best - 1) * 100);
+      told.textContent = p.peak == null ? 'Claude schlägt ein Niveau vor, das zu deiner Zeit und deinem Stand passt.' : `Das ist ${part > 0 ? `${part} % über deinem` : part < 0 ? `${-part} % unter deinem` : 'gleich viel wie dein'} Höchstwert.${h ? ` Um es zu halten, brauchst du bei deiner üblichen Intensität rund ${hoursText(h)} Stunden pro Woche${tight ? `. Das ist mehr als die ${hoursText(p.hours)} Stunden, die du investieren willst` : ''}.` : ''}`;
     }
     slide.oninput = () => { p.peak = +slide.value; showPeak(); };
     hours.oninput = () => { p.hours = hours.value ? +hours.value : null; showPeak(); };
@@ -105,7 +110,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     showPeak();
     const asked = (title, hint, ...kids) => el('div', { className: 'field' }, el('strong', { textContent: title }), el('small', { textContent: hint }), ...kids);
     const ambition = group('Deine Ambition',
-      asked('Wie fit möchtest du auf dem Höhepunkt der Saison sein?', 'Gleicher Fitnesswert wie in der Übersicht. Zwischenziele je Wettkampf verteilt Claude.', el('div', { className: 'scale' }, ...presets), el('div', { className: 'peak' }, slide, read), told),
+      asked('Wie fit möchtest du auf dem Höhepunkt der Saison sein?', 'Gleicher Fitnesswert wie in der Übersicht. Zwischenziele je Wettkampf verteilt Claude.', history, el('div', { className: 'scale levels' }, ...presets), el('div', { className: 'peak' }, slide, read), told),
       asked('Wie viele Stunden pro Woche willst du investieren?', 'Im Schnitt über alle Sportarten. Leer lassen, wenn es offen ist.', el('div', { className: 'count' }, bump('−', -.5, 'Weniger'), hours, bump('+', .5, 'Mehr'), el('span', { textContent: 'Stunden' }))),
       asked('Wie wichtig ist dir der Sport?', 'Hilft beim Abwägen, wenn anderes dazwischenkommt.', el('div', { className: 'scale' }, ...rank)));
     const ok = el('input', { type: 'checkbox', required: true, checked: !!t.profile });

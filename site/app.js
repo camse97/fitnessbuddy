@@ -31,7 +31,7 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
-function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, extra = () => null }) {
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, extra = () => null, top = null }) {
   // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
   const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
   const all = series.flatMap(s => s.vals).filter(v => v != null);
@@ -43,7 +43,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
   const g = svg('svg', { class: 'chart', tabindex: 0, role: 'img', 'aria-label': `${title}. Werte stehen in der Tabelle darunter.` });
   const sum = i => series.reduce((t, s) => t + (s.vals[i] || 0), 0);
   const tops = bars ? x.map((_, i) => sum(i)) : [...all, ...(band ? [...band.lo, ...band.hi].filter(v => v != null) : [])];
-  const ticks = nice(bars || zero ? Math.min(0, ...tops) : Math.min(...tops), Math.max(...tops));
+  const ticks = nice(bars || zero ? Math.min(0, ...tops) : Math.min(...tops), Math.max(...tops, top ?? -Infinity));
   const step = +(ticks[1] - ticks[0]).toFixed(6), tickDigits = (String(step).split('.')[1] || '').length;
   let at = null, geo;
   g.draw = () => {
@@ -83,7 +83,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
       let d = '', pen = false, end;
       s.vals.forEach((v, i) => { if (v == null) { if (!s.join) pen = false; return; } d += `${pen ? 'L' : 'M'}${px(i).toFixed(1)},${py(v).toFixed(1)}`; pen = true; end = i; });
       if (s.dots) s.vals.forEach((v, i) => v != null && g.append(svg('circle', { cx: px(i), cy: py(v), r: 4, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 1.5 })));
-      else { g.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      else { g.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-dasharray': s.dash ? '6 6' : 'none', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
         if (end != null) g.append(svg('circle', { cx: px(end), cy: py(s.vals[end]), r: 4.5, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 2 })); }
     }
     for (const f of flags) { const y = (ends.length - 1 - f.row) * 26 + 2; g.append(svg('rect', { x: f.left, y, width: f.w, height: 21, rx: 5, fill: 'var(--flag)' }), svg('text', { x: f.left + f.w / 2, y: y + 15, 'text-anchor': 'middle', class: 'flag' }, f.text)); }

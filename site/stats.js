@@ -188,6 +188,20 @@ export function season(training, activities, today) {
   return rows;
 }
 
+// Fitness im letzten Jahr, ihr Höchstwert und das Training in den sechs Wochen davor.
+export function lastYear(activities, today) {
+  const curve = fitness(activities, today).slice(-365); if (!curve.length) return null;
+  const top = curve.reduce((a, b) => b.fit > a.fit ? b : a), from = addDays(top.d, -41);
+  const hours = activities.reduce((t, a) => { const d = a.start.slice(0, 10); return d >= from && d <= top.d ? t + (a.dur || 0) / 3600 : t; }, 0) / 6;
+  return { curve, now: Math.round(curve.at(-1).fit), best: Math.round(top.fit), at: top.d, hours };
+}
+
+// Wählbare Spitzenwerte: der Massstab ist der Höchstwert des letzten Jahres, nicht der heutige Stand.
+export function peakLevels(now, best) {
+  const list = [['Wie heute', now], ['Fast wie letztes Jahr', Math.round(best * .85)], ['Wie letztes Jahr', best], ['Etwas höher', Math.round(best * 1.1)], ['Deutlich höher', Math.round(best * 1.2)]];
+  return { list: list.filter(([, v], i) => i > 1 || (i ? v > now * 1.05 : v < best * .97)), min: Math.max(10, Math.floor(now * .8 / 10) * 10), max: Math.max(60, Math.ceil(best * 1.4 / 10) * 10) };
+}
+
 // Übliche Belastung je Stunde aus den letzten 12 Wochen; damit lässt sich eine Fitness in Wochenstunden übersetzen.
 export function loadPerHour(activities, today) {
   const list = activities.filter(a => a.start.slice(0, 10) >= addDays(today, -84)), hours = list.reduce((t, a) => t + (a.dur || 0) / 3600, 0);
