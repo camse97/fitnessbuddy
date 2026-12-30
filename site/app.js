@@ -31,7 +31,7 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
-function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, extra = () => null, top = null }) {
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, current = null, extra = () => null, top = null }) {
   // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
   const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
   const all = series.flatMap(s => s.vals).filter(v => v != null);
@@ -63,13 +63,15 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
       g.append(svg('line', { x1: L, x2: W - R, y1: py(t), y2: py(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)' }));
       g.append(svg('text', { x: L - 6, y: py(t) + 4, 'text-anchor': 'end' }, nf(t, tickDigits)));
     }
+    if (current != null) g.append(svg('rect', { x: L + slot * current, y: T, width: slot, height: H - B - T, fill: 'var(--current)' }));
     if (nowAt != null) { const X = L + slot * nowAt; g.append(svg('line', { x1: X, x2: X, y1: T - 14, y2: H - B, stroke: 'var(--mute)', 'stroke-dasharray': '4 4' }), svg('text', { x: X + 5, y: T - 6 }, 'geplant'), ...(slot * nowAt > 60 ? [svg('text', { x: X - 5, y: T - 6, 'text-anchor': 'end' }, 'gemacht')] : [])); }
     for (const f of flags) {
       const y = (ends.length - 1 - f.row) * 26 + 2;
-      g.append(svg('rect', { x: px(f.i) - slot / 2, y: T, width: slot, height: H - B - T, fill: 'var(--flag)', opacity: .16 }), svg('line', { x1: px(f.i), x2: px(f.i), y1: y + 20, y2: H - B, stroke: 'var(--flag)', 'stroke-width': 1.5 }));
+      g.append(svg('line', { x1: px(f.i), x2: px(f.i), y1: y + 20, y2: H - B, stroke: 'var(--flag)', 'stroke-width': 1.5 }));
     }
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 90)));
-    for (let i = n - 1; i >= 0 && px(i) > L + 14; i -= every) { const edge = px(i) > W - 40; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
+    for (let i = n - 1; i >= 0 && px(i) > L + 14; i -= every) { const edge = px(i) > W - 40; if (current != null && Math.abs(px(i) - px(current)) < 95) continue; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
+    if (current != null) { const X = px(current), start = X < L + 40, end = X > W - 48; g.append(svg('text', { x: start ? L : end ? W - 2 : X, y: H - 6, 'text-anchor': start ? 'start' : end ? 'end' : 'middle', class: 'current' }, 'Diese Woche')); }
     if (bars) {
       const w = Math.min(24, Math.max(2, slot - 2));
       x.forEach((_, i) => {
@@ -115,8 +117,11 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
   const det = el('details', {}, el('summary', { textContent: 'Als Tabelle' }));
   det.addEventListener('toggle', () => {
     if (!det.open || det.children.length > 1) return;
-    const rows = x.map((d, i) => [label(d), ...series.map(s => nf(s.vals[i], digits)), ...(band ? [band.lo[i] == null ? '–' : `${nf(band.lo[i])}–${nf(band.hi[i])}`] : [])]).reverse();
-    det.append(el('div', { className: 'scroll' }, table(['Datum', ...series.map(s => s.name), ...(band ? [band.name] : [])], rows)));
+    const rows = x.map((d, i) => [label(d), ...series.map(s => nf(s.vals[i], digits)), ...(band ? [band.lo[i] == null ? '–' : `${nf(band.lo[i])}–${nf(band.hi[i])}`] : [])]);
+    // Rückblicke beginnen mit dem Neuesten, die Saison läuft von früh nach spät und öffnet bei der aktuellen Woche.
+    if (current == null) rows.reverse();
+    const wrap = el('div', { className: 'scroll' }, table(['Datum', ...series.map(s => s.name), ...(band ? [band.name] : [])], rows)); det.append(wrap);
+    if (current != null) { const row = wrap.querySelectorAll('tbody tr')[current]; row.className = 'current'; row.setAttribute('aria-current', 'date'); wrap.scrollTop = row.offsetTop - 60; }
   });
   box.append(g, det);
   return box;

@@ -212,7 +212,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     const other = rowsOfSeason.map(w => Object.entries(w.sports).reduce((s, [k, v]) => shownKinds.includes(k) ? s : s + v, 0));
     if (other.some(v => v > 0)) series.push({ name: OTHER, color: 'var(--axis)', vals: other });
     const marks = events.filter(e => e.race).flatMap(e => { const i = x.indexOf(monday(e.date)); return i < 0 ? [] : [{ i, text: e.what }]; });
-    const box = chart({ wide: true, title: 'Dein Aufwand über die Saison', x, label: d => 'ab ' + short(d), bars: true, digits: 1, unit: ' h', series, marks, nowAt: now > 0 ? now : null,
+    const box = chart({ wide: true, title: 'Dein Aufwand über die Saison', x, label: d => 'ab ' + short(d), bars: true, digits: 1, unit: ' h', series, marks, nowAt: now > 0 ? now : null, current: now < 0 ? null : now,
       note: `Stunden pro Woche nach Sportart. Geplant sind im Schnitt ${h(ahead.reduce((s, w) => s + total(w), 0) / ahead.length)} Stunden, am meisten in der Woche ab ${short(top.w)} mit ${h(total(top))}.${t.plan.outlook ? ' Die ersten sechs Wochen sind genau geplant, danach ist es eine Vorschau.' : ' Der Ausblick bis Saisonende kommt mit dem nächsten Plan.'}`,
       extra: i => during(x[i], addDays(x[i], 6)).map(e => e.what).join(', ') });
     box.classList.add('season'); return box;
