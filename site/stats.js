@@ -1,5 +1,5 @@
 // Reine Berechnungen ohne DOM, damit sie testbar bleiben.
-import { BIKE, OTHER, bucket, kind, matches, top } from './sports.js';
+import { BIKE, OTHER, bucket, kind, matches, top, named } from './sports.js';
 export const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 export const day = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const x = day(s); x.setDate(x.getDate() + n); return iso(x); };
@@ -172,6 +172,26 @@ export function forecasts(training, activities, now, today) {
     return { race, days, now: Math.round(now), value, target, text: plan.text, state: value >= target * .95 ? 'gut' : value >= target * .85 ? 'knapp' : 'verfehlt' };
   });
   return { share, list };
+}
+
+// Aufwand je Woche vom Trainingsstart bis Saisonende: vergangene Wochen wie gemacht, ab dieser Woche wie geplant.
+export function season(training, activities, today) {
+  const now = monday(today), start = training.profile?.start, first = start && start < now ? monday(start < addDays(now, -364) ? addDays(now, -364) : start) : now, rows = [];
+  const add = (row, name, hours) => { row.sports[name] = (row.sports[name] || 0) + hours; };
+  for (let w = first; w < now; w = addDays(w, 7)) {
+    const row = { w, done: true, sports: {} };
+    for (const a of activities) { const d = a.start.slice(0, 10); if (d >= w && d <= addDays(w, 6)) add(row, named(kind(a)), (a.dur || 0) / 3600); }
+    rows.push(row);
+  }
+  for (const p of training.plan?.weeks || []) if (p.start >= now) { const row = { w: p.start, sports: {} }; for (const s of p.sessions) add(row, named(s.sport), s.minutes / 60); rows.push(row); }
+  for (const p of training.plan?.outlook || []) if (p.start > (rows.at(-1)?.w ?? '')) { const row = { w: p.start, sports: {} }; for (const s of p.sports) add(row, named(s.sport), s.minutes / 60); rows.push(row); }
+  return rows;
+}
+
+// Übliche Belastung je Stunde aus den letzten 12 Wochen; damit lässt sich eine Fitness in Wochenstunden übersetzen.
+export function loadPerHour(activities, today) {
+  const list = activities.filter(a => a.start.slice(0, 10) >= addDays(today, -84)), hours = list.reduce((t, a) => t + (a.dur || 0) / 3600, 0);
+  return hours >= 5 ? list.reduce((t, a) => t + loadOf(a), 0) / hours : null;
 }
 
 // Welche Ziele noch offen sind: zuerst die der Woche, dann Monat, dann Jahr.

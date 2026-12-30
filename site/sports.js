@@ -155,3 +155,12 @@ export const matches = (a, name) => chain(kind(a)).includes(name);
 export const top = a => chain(kind(a)).at(-1);
 // Die genaueste der bevorzugten Sportarten, sonst „Anderes“.
 export const bucket = (a, names) => chain(kind(a)).find(n => names.includes(n)) ?? OTHER;
+
+// Frei benannte Sportart, etwa aus dem Trainingsplan, auf den Namen der Liste bringen.
+const KNOWN = new Set(GROUPS.flatMap(g => g.sports));
+export function named(text) {
+  if (/^gym$|kraft/i.test(text)) return 'Krafttraining';
+  if (KNOWN.has(text) || text === OTHER) return text;
+  const hit = [[/enduro/i, 'Enduro'], [/mountain|mtb/i, 'Mountainbike'], [/gravel/i, 'Gravel'], [/rennrad/i, 'Rennrad'], [/rad|velo|bike/i, BIKE], [/jogg|lauf/i, 'Joggen']].find(([test]) => test.test(text));
+  return hit ? hit[1] : text;
+}

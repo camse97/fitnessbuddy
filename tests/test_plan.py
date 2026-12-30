@@ -23,7 +23,8 @@ def answer(today=TODAY, minutes=60, races=2):
     weeks = [{"start": (first + dt.timedelta(weeks=i)).isoformat(), "focus": "x", "sessions": [
         {"date": (first + dt.timedelta(weeks=i, days=5)).isoformat(), "sport": "Rad", "title": "Lang", "minutes": minutes, "intensity": "Locker", "details": "x"}]} for i in range(plan.WEEKS)]
     return {"summary": "", "assessment": "", "changes": "", "phases": [], "tips": [], "weeks": weeks,
-            "forecasts": [{"nr": i, "fitness": 60, "text": "x"} for i in range(1, races + 1)]}
+            "forecasts": [{"nr": i, "fitness": 60, "text": "x"} for i in range(1, races + 1)],
+            "outlook": [{"start": w, "sports": [{"sport": "Gravel", "minutes": 300}]} for w in plan.outlook_weeks(PROFILE, today)]}
 
 
 def fresh():
@@ -100,6 +101,29 @@ class PlanTest(unittest.TestCase):
     def test_events_can_last_several_days(self):
         rows = [{"what": "Swiss Epic", "date": "2027-08-17", "end": "2027-08-21"}, {"what": "Prüfung", "date": "2027-02-01", "end": "2027-01-01"}, "kaputt"]
         self.assertEqual(plan.clean_events(rows), [{"what": "Prüfung", "date": "2027-02-01"}, {"what": "Swiss Epic", "date": "2027-08-17", "end": "2027-08-21"}])
+
+    def test_outlook_covers_the_season_and_is_trimmed(self):
+        weeks = plan.outlook_weeks(PROFILE, TODAY)
+        self.assertEqual((weeks[0], weeks[-1]), ("2027-02-08", "2027-09-27"))
+        self.assertEqual(plan.outlook_weeks({"races": [{"what": "x", "date": "2027-02-20", "end": "2027-02-23"}]}, TODAY)[-1], "2027-02-22")
+        state, big = fresh(), answer()
+        big["outlook"][0]["sports"] = [{"sport": "Gravel", "minutes": 1000}, {"sport": "Gym", "minutes": 140}]
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: big)
+        self.assertEqual(sum(s["minutes"] for s in state["plan"]["outlook"][0]["sports"]), sum(PROFILE["minutes"]))
+        short = answer()
+        short["outlook"].pop()
+        with self.assertRaises(plan.PlanError):
+            plan.make(fresh(), DATA, TODAY, "k", ask=lambda *_: short)
+
+    def test_new_ambition_resets_targets(self):
+        state = fresh()
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        plan.apply_update(state, {"at": 20, "profile": PROFILE | {"goal": "anders"}})
+        self.assertIn("targets", state)
+        plan.apply_update(state, {"at": 30, "profile": PROFILE | {"peak": 85, "hours": "7.4", "priority": 9}})
+        self.assertNotIn("targets", state)
+        self.assertEqual([state["profile"][k] for k in ("peak", "hours", "priority")], [85, 7.5, 5])
+        self.assertEqual(json.loads(plan.question(state, DATA, TODAY))["ambition"]["gewuenschte_spitzenfitness"], 85)
 
     def test_prefs_are_limited_and_do_not_trigger_a_plan(self):
         state, rows = {}, [{"sport": f"S{i}", "times": 999, "days": 365} for i in range(7)] + [{"sport": "", "times": 1}]

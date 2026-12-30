@@ -23,6 +23,7 @@ export function testSend(payload, now = new Date()) {
   const state = load(), at = now.getTime(), what = Object.keys(payload)[0], value = structuredClone(payload[what]);
   if (what === 'report') state.reports = [...(state.reports || []).filter(r => r.week !== value.week), { ...value, at }].sort((a, b) => a.week < b.week ? -1 : 1).slice(-12);
   else state[what] = value;
+  if (what === 'profile') state.targets = {};
   if (what === 'profile') state.profileAt = at;
   if (what !== 'prefs' && state.profile) makePlan(state, now);
   state.seen = { ...state.seen, [what]: at };
@@ -66,10 +67,17 @@ export function makePlan(state, now = new Date(), activities = demoData().activi
     phase('Saison', p.seasonStart > from ? p.seasonStart : from, p.seasonEnd, 'Form halten, vor wichtigen Terminen weniger Umfang.');
   } else phase('Aufbau', from, addDays(from, 180), 'Grundlage und Kraft, Schritt für Schritt mehr.');
   const fit = fitness(activities, today).at(-1)?.fit ?? 30;
-  const forecasts = (p.races || []).filter(r => r.date >= today).map(r => ({ key: `${r.what}|${r.date}`, fitness: Math.round(fit * (1 + .3 * Math.min(1, (day(r.date) - day(today)) / 864e5 / 150))), text: 'Beispielprognose. Bei echten Personen schreibt Claude hier, was an diesem Wettkampf realistisch ist.' }));
+  const forecasts = (p.races || []).filter(r => r.date >= today).map(r => ({ key: `${r.what}|${r.date}`, fitness: Math.round(fit + ((p.peak ?? fit * 1.3) - fit) * Math.min(1, (day(r.date) - day(today)) / 864e5 / 150)), text: 'Beispielprognose. Bei echten Personen schreibt Claude hier, was an diesem Wettkampf realistisch ist.' }));
   state.targets = Object.fromEntries(forecasts.map(f => [f.key, state.targets?.[f.key] ?? f.fitness]));
+  // Grober Ausblick bis Saisonende: drei Wochen aufbauen, eine entlasten.
+  const end = season ? p.seasonEnd : (p.races || []).map(r => r.end || r.date).sort().at(-1) || addDays(today, 182), outlook = [];
+  for (let w = addDays(first, 42), i = 0; w <= end && i < 54; w = addDays(w, 7), i++) {
+    const share = [.85, .95, 1, .6][i % 4] * ((p.races || []).some(r => monday(r.date) === w) ? .5 : 1), sum = {};
+    for (const { m, i: d } of free) { const [name, , , part] = kinds[role(d)]; sum[name] = (sum[name] || 0) + Math.round(m * part * share); }
+    outlook.push({ start: w, sports: Object.entries(sum).map(([sport, minutes]) => ({ sport, minutes })) });
+  }
   state.plan = {
-    forecasts,
+    forecasts, outlook,
     from: first, created: now.toISOString(), profileAt: state.profileAt, weeks,
     summary: `Beispielplan des Testkontos, nach festen Regeln gebaut und nicht von Claude. Er richtet sich nach deinen Zeiten und deinem Ziel: ${p.goal}`,
     assessment: 'Bei echten Personen beschreibt Claude hier den Stand anhand der Garmin-Werte.',

@@ -31,7 +31,7 @@ function nice(lo, hi) {
   const t = []; for (let v = Math.floor(lo / step) * step; v < hi + step; v += step) t.push(+v.toFixed(6));
   return t;
 }
-function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control }) {
+function chart({ title, note, x, label = short, series, bars, band, zero, unit = '', digits = 0, wide, control, marks = [], nowAt = null, extra = () => null }) {
   // Immer dieselben sechs Teile, damit Diagramme nebeneinander auf einer Linie liegen.
   const lg = el('div', { className: 'legend' }), box = el('section', { className: wide ? 'tile wide' : 'tile' }, el('h2', { textContent: title }), control ?? el('div'), el('p', { textContent: note }), lg);
   const all = series.flatMap(s => s.vals).filter(v => v != null);
@@ -48,8 +48,11 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
   let at = null, geo;
   g.draw = () => {
     const W = g.clientWidth, H = g.clientHeight; if (!W) return;
-    const L = Math.max(40, 8 + 7.5 * Math.max(...ticks.map(t => nf(t, tickDigits).length))), R = 12, T = 10, B = 26, lo = ticks[0], hi = ticks.at(-1), n = x.length, slot = (W - L - R) / n;
-    const px = i => L + slot * (i + .5), py = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const L = Math.max(40, 8 + 7.5 * Math.max(...ticks.map(t => nf(t, tickDigits).length))), R = 12, B = 26, lo = ticks[0], hi = ticks.at(-1), n = x.length, slot = (W - L - R) / n;
+    const px = i => L + slot * (i + .5), flags = [], ends = [];
+    // Beschriftete Marken, etwa Wettkämpfe: jede rutscht so viele Zeilen nach oben, bis sie frei steht.
+    for (const m of marks) { const text = m.text.length > 20 ? m.text.slice(0, 19) + '…' : m.text, w = text.length * 7 + 14, left = Math.max(L, Math.min(W - w, px(m.i) - w / 2)); let row = ends.findIndex(e => e < left); if (row < 0) row = ends.length; ends[row] = left + w + 4; flags.push({ ...m, text, left, w, row }); }
+    const T = 10 + (nowAt == null ? 0 : 18) + ends.length * 26, py = v => T + (hi - v) / (hi - lo) * (H - T - B);
     geo = { L, slot, n, px };
     g.replaceChildren();
     if (band) {
@@ -59,6 +62,11 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     for (const t of ticks) {
       g.append(svg('line', { x1: L, x2: W - R, y1: py(t), y2: py(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)' }));
       g.append(svg('text', { x: L - 6, y: py(t) + 4, 'text-anchor': 'end' }, nf(t, tickDigits)));
+    }
+    if (nowAt != null) { const X = L + slot * nowAt; g.append(svg('line', { x1: X, x2: X, y1: T - 14, y2: H - B, stroke: 'var(--mute)', 'stroke-dasharray': '4 4' }), svg('text', { x: X + 5, y: T - 6 }, 'geplant'), ...(slot * nowAt > 60 ? [svg('text', { x: X - 5, y: T - 6, 'text-anchor': 'end' }, 'gemacht')] : [])); }
+    for (const f of flags) {
+      const y = (ends.length - 1 - f.row) * 26 + 2;
+      g.append(svg('rect', { x: px(f.i) - slot / 2, y: T, width: slot, height: H - B - T, fill: 'var(--flag)', opacity: .16 }), svg('line', { x1: px(f.i), x2: px(f.i), y1: y + 20, y2: H - B, stroke: 'var(--flag)', 'stroke-width': 1.5 }));
     }
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 90)));
     for (let i = n - 1; i >= 0 && px(i) > L + 14; i -= every) { const edge = px(i) > W - 40; g.append(svg('text', { x: edge ? W - 2 : px(i), y: H - 6, 'text-anchor': edge ? 'end' : 'middle' }, label(x[i]))); }
@@ -78,6 +86,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
       else { g.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
         if (end != null) g.append(svg('circle', { cx: px(end), cy: py(s.vals[end]), r: 4.5, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 2 })); }
     }
+    for (const f of flags) { const y = (ends.length - 1 - f.row) * 26 + 2; g.append(svg('rect', { x: f.left, y, width: f.w, height: 21, rx: 5, fill: 'var(--flag)' }), svg('text', { x: f.left + f.w / 2, y: y + 15, 'text-anchor': 'middle', class: 'flag' }, f.text)); }
     if (at != null && !bars) {
       g.append(svg('line', { x1: px(at), x2: px(at), y1: T, y2: H - B, stroke: 'var(--mute)' }));
       for (const s of series) if (s.vals[at] != null) g.append(svg('circle', { cx: px(at), cy: py(s.vals[at]), r: 5, fill: s.color, stroke: 'var(--bg)', 'stroke-width': 2 }));
@@ -91,6 +100,7 @@ function chart({ title, note, x, label = short, series, bars, band, zero, unit =
     const some = bars && sum(i) > 0; // bei Balken nur, was an diesem Tag vorkommt
     series.filter(s => !some || s.vals[i] > 0).forEach(s => row(s.name, s.vals[i], s.color));
     if (band && band.lo[i] != null) tip.append(el('div', { textContent: `${band.name}: ${nf(band.lo[i])}–${nf(band.hi[i])}${unit}` }));
+    const more = extra(i); if (more) tip.append(el('div', { textContent: more }));
     tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, cx + 14)) + 'px';
     tip.style.top = Math.max(8, cy - tip.offsetHeight - 14) + 'px';
   };
@@ -172,6 +182,7 @@ const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)',
 // Jede Sportart behält möglichst in jedem Zeitraum ihre Farbe: eigene zuerst, dann die übrigen des letzten Jahres.
 function sportColors(names, mine) {
   const order = [...mine, ...hourSports(data.activities, mine, Infinity).names.filter(n => !mine.includes(n))], taken = new Set();
+  order.push(...names.filter(n => !order.includes(n)));
   return new Map([...names].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(n => {
     let i = order.indexOf(n) % COLORS.length; while (taken.has(i)) i = (i + 1) % COLORS.length;
     taken.add(i); return [n, COLORS[i]];
@@ -366,7 +377,7 @@ const views = {
     if (list.length > shown) { const b = el('button', { textContent: 'Ältere anzeigen' }); b.onclick = () => { shown += 50; render(); }; box.append(b); }
     return edit ? [edit, box] : [box];
   },
-  plan: () => planView({ data, el, render, send }),
+  plan: () => planView({ data, el, render, send, chart, sportColors: names => sportColors(names, goals().map(g => g.sport)) }),
 };
 
 function render() {

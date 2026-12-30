@@ -14,6 +14,7 @@ TEXTS = ("sport", "goal", "level", "health", "gear", "likes", "general")
 DATES = ("start", "seasonStart", "seasonEnd")
 INTENSITIES = ["Erholung", "Locker", "Mittel", "Hart", "Kraft"]
 SPANS = {7: "pro Woche", 14: "in 2 Wochen", 30: "pro Monat", 365: "pro Jahr"}
+AMBITION = {"peak": "gewuenschte_spitzenfitness", "hours": "stunden_pro_woche", "priority": "wichtigkeit_sport_1_nebenbei_5_oberste_prioritaet"}
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
 
@@ -36,6 +37,13 @@ def number(value, low, high):
         return None
 
 
+def decimal(value, low, high):
+    try:
+        return min(high, max(low, round(float(value) * 2) / 2))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def text(value, size=4000):
     return value.strip()[:size] if isinstance(value, str) else ""
 
@@ -53,6 +61,7 @@ def clean_profile(raw):
     profile["minutes"] = [number(m, 0, 600) or 0 for m in (hours + [0] * 7)[:7]]
     profile["races"], profile["dates"] = clean_events(raw.get("races")), clean_events(raw.get("dates"))
     profile["born"] = number(raw.get("born"), 1900, 2100)
+    profile |= {"peak": number(raw.get("peak"), 10, 200), "hours": decimal(raw.get("hours"), 1, 40), "priority": number(raw.get("priority"), 1, 5)}
     if not (profile["sport"] and profile["goal"] and profile["start"] and any(profile["minutes"])):
         raise PlanError("Die Angaben sind unvollständig.")
     if profile["seasonStart"] and profile["seasonEnd"] and profile["seasonEnd"] < profile["seasonStart"]:
@@ -74,6 +83,14 @@ def races_ahead(profile, today):
     """Kommende Wettkämpfe, für die es eine Prognose gibt. Ältere Fragebögen enthalten sie noch als Text."""
     races = profile.get("races")
     return [r for r in races if r.get("date") and r["date"] >= today.isoformat()] if isinstance(races, list) else []
+
+
+def outlook_weeks(profile, today):
+    """Wochen nach dem genauen Plan bis Saisonende, sonst bis zum letzten Wettkampf oder ein halbes Jahr."""
+    ends = [profile.get("seasonEnd") or ""] if (profile.get("seasonEnd") or "") >= today.isoformat() else [r.get("end", r["date"]) for r in races_ahead(profile, today)]
+    end = max(ends, default="") or (today + dt.timedelta(weeks=26)).isoformat()
+    first = monday(today) + dt.timedelta(weeks=WEEKS)
+    return [w for i in range(54) if (w := (first + dt.timedelta(weeks=i)).isoformat()) <= end]
 
 
 def clean_report(raw):
@@ -108,8 +125,10 @@ def apply_update(state, update):
     if not isinstance(at, int) or not what or at <= seen.get(what, 0):
         return False
     if what == "profile":
-        state["profile"] = clean_profile(update["profile"])
+        before, state["profile"] = state.get("profile", {}), clean_profile(update["profile"])
         state["profileAt"] = at
+        if any(before.get(k) != state["profile"][k] for k in ("peak", "hours", "priority", "minutes")):
+            state.pop("targets", None)  # andere Ambition, neue Ziele
     elif what == "prefs":
         state["prefs"] = clean_prefs(update["prefs"])
     else:
@@ -156,18 +175,20 @@ def summarize(data, today):
         row["hoehenmeter"] += round(a.get("elev") or 0)
         row["belastung"] += round(load(a))
         row["minuten_je_pulszone"] = [round(x + y / 60) for x, y in zip(row["minuten_je_pulszone"], a.get("z") or [0] * 5)]
-    fitness = None
+    fitness = best = None
     if activities:
         by = {}
         for a in activities:
             by[a["start"][:10]] = by.get(a["start"][:10], 0) + load(a)
         day = dt.date.fromisoformat(activities[0]["start"][:10])
         first = [by.get((day + dt.timedelta(days=i)).isoformat(), 0) for i in range(28)]
-        fit = tired = sum(first) / 28
+        fit = tired = best = sum(first) / 28
         while day <= today:
             value = by.get(day.isoformat(), 0)
             fit, tired = fit + (value - fit) / 42, tired + (value - tired) / 7
+            best = max(best, fit)
             day += dt.timedelta(days=1)
+        best = round(best)
         fitness = {"fitness_42_tage": round(fit), "ermuedung_7_tage": round(tired), "form": round(fit - tired)}
     recovery = {}
     names = {"days": {"rhr": "ruhepuls", "stress": "stress", "bb": "body_battery"}, "hrv": {"avg": "hrv", "low": "hrv_normal_ab", "high": "hrv_normal_bis"}, "sleep": {"score": "schlafwert"}}
@@ -189,6 +210,7 @@ def summarize(data, today):
         ],
         "erholung_letzte_28_tage": [recovery[d] for d in sorted(recovery)],
         "formkurve": fitness,
+        "hoechste_fitness_letztes_jahr": best,
         "vo2max": vo2[-1] if vo2 else None,
     }
 
@@ -200,6 +222,8 @@ Du bekommst als JSON ihre Angaben, ihre verdichteten Garmin-Werte, ihre Wochenbe
 So planst du:
 - Erstelle genau sechs Kalenderwochen ab der genannten ersten Woche: die laufende und die nächsten fünf. Die erste Woche ist verbindlich und genau beschrieben, die späteren dürfen knapper sein, weil der Plan jede Woche neu entsteht.
 - Bestimme die Phasen selbst aus Trainingsstart, Saisonstart, Saisonende und den Terminen: Von Trainingsstart bis Saisonstart baust du auf, von Saisonstart bis Saisonende hält die Person ihre Form, mit Höhepunkten bei den wichtigsten Wettkämpfen. Nach dem Saisonende folgen Erholung und neuer Aufbau. Ohne Saisondaten richtest du dich nach Ziel und Terminen. Ein Trainingsende gibt es nicht.
+- Die Ambition gibt die Richtung vor: gewünschte Spitzenfitness (Skala wie formkurve.fitness_42_tage), Stunden pro Woche, die die Person im Schnitt investieren will, und wie wichtig ihr der Sport ist. Plane die Spitze auf den wichtigsten Wettkampf der Saison und verteile die Zwischenziele selbst auf die übrigen. Strebe den Wunsch an, soweit er mit Zeit, Belastbarkeit und gesunder Steigerung erreichbar ist. Ist er es nicht, nenne in assessment den realistischen Wert und was für den Wunsch nötig wäre. Prognosen bleiben ehrlich und werden nicht an den Wunsch angeglichen. Ohne Angabe schlägst du selbst ein sinnvolles Niveau vor.
+- Der Ausblick enthält für jede Woche in ausblick_wochen die geplanten Minuten je Sportart, passend zu Phasen, Entlastungswochen, Tapering, Terminen und Stunden pro Woche. Die Zeit im Wettkampf selbst zählt nicht mit. Verwende überall dieselben Namen für Sportarten, so genau wie bei Garmin: zum Beispiel Mountainbike, Enduro, Gravel, Rennrad, Joggen, Krafttraining, Wandern, Yoga.
 - Wettkämpfe sind Höhepunkte, auf die du hinarbeitest, bei mehrtägigen auf die Belastung aller Tage. Wichtige Termine wie Prüfungen, Ferien oder Abwesenheiten schränken das Training ein: Plane dort weniger oder nur, was die Person dort tun kann.
 - Gib für jeden Wettkampf in wettkaempfe_mit_prognose genau eine Prognose ab. Der Wert fitness ist die Fitness am ersten Wettkampftag auf derselben Skala wie formkurve.fitness_42_tage (exponentielles 42-Tage-Mittel der täglichen Trainingsbelastung), wenn die Person den ganzen Weg dorthin wie geplant trainiert. Rechne vom heutigen Wert aus mit realistischer Steigerung, den verfügbaren Minuten, Entlastung und Tapering. Der Text sagt, was dort dann realistisch ist. Nenne Zeiten oder Ränge nur, wenn die Daten sie hergeben.
 - Nutze bewährte Trainingslehre der jeweiligen Sportart, etwa Periodisierung, Entlastungswochen, überwiegend lockere Ausdauer, spezifische Einheiten näher am Ziel und Tapering.
@@ -248,6 +272,9 @@ SCHEMA = obj(
         ),
         "Genau sechs Wochen",
     ),
+    outlook=many(
+        obj(start=words("Montag, JJJJ-MM-TT"), sports=many(obj(sport=words("Sportart"), minutes={"type": "integer"}))), "Genau eine Zeile je Eintrag in ausblick_wochen"
+    ),
     forecasts=many(obj(nr={"type": "integer"}, fitness={"type": "integer"}, text=words("Ein bis zwei Sätze: was realistisch ist, wenn der Plan eingehalten wird")), "Eine Prognose je Eintrag in wettkaempfe_mit_prognose"),
     tips=many(obj(topic=words("Thema"), text=words("Ein bis drei Sätze")), "Drei bis sechs Empfehlungen, die für dieses Ziel am meisten bringen"),
 )
@@ -274,6 +301,15 @@ def check(answer, profile, today):
             if total > limit:
                 raise Invalid(f"Am {d} sind höchstens {limit} Minuten verfügbar, geplant waren {total}.")
         week["sessions"].sort(key=lambda s: s["date"])
+    later = outlook_weeks(profile, today)
+    if [w["start"] for w in answer["outlook"]] != later:
+        raise Invalid(f"Der Ausblick braucht genau diese Wochen: {', '.join(later) or 'keine'}.")
+    most = sum(profile["minutes"])
+    for week in answer["outlook"]:
+        week["sports"] = [s for s in week["sports"] if s["minutes"] > 0]
+        total = sum(s["minutes"] for s in week["sports"])
+        if total > most:  # grobe Vorschau: auf die verfügbare Zeit kürzen statt verwerfen
+            week["sports"] = [s | {"minutes": round(s["minutes"] * most / total)} for s in week["sports"]]
     wanted = list(range(1, len(races_ahead(profile, today)) + 1))
     if sorted(f["nr"] for f in answer["forecasts"]) != wanted:
         raise Invalid(f"Es braucht genau eine Prognose für diese Nummern: {wanted}.")
@@ -299,6 +335,8 @@ def question(state, data, today):
         "wettkaempfe": races if isinstance(races := profile.get("races") or [], str) else [],
         "wettkaempfe_mit_prognose": [{"nr": i} | span(r) for i, r in enumerate(races_ahead(profile, today), 1)],
         "wichtige_termine": [span(r) for r in profile.get("dates") or [] if r.get("end", r["date"]) >= today.isoformat()],
+        "ambition": {name: profile[key] for key, name in AMBITION.items() if profile.get(key)},
+        "ausblick_wochen": outlook_weeks(profile, today),
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
         "bevorzugte_sportarten": [
             {"sportart": s["sport"], "wunsch": f"{s['times']}-mal {SPANS[s['days']]}" if s["times"] else "ohne festes Ziel"} for s in (state.get("prefs") or {}).get("sports", [])
