@@ -117,7 +117,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       asked('Wie fit möchtest du auf dem Höhepunkt der Saison sein?', 'Gleicher Fitnesswert wie in der Übersicht. Zwischenziele je Wettkampf verteilt Claude.', history, el('div', { className: 'scale levels' }, ...presets), el('div', { className: 'peak' }, slide, read), told),
       asked('Wie viele Stunden pro Woche willst du investieren?', 'Im Schnitt über alle Sportarten. Leer lassen, wenn es offen ist.', el('div', { className: 'count' }, bump('−', -.5, 'Weniger'), hours, bump('+', .5, 'Mehr'), el('span', { textContent: 'Stunden' }))),
       asked('Wie wichtig ist dir der Sport?', 'Hilft beim Abwägen, wenn anderes dazwischenkommt.', el('div', { className: 'scale' }, ...rank)));
-    const zip = el('input', { type: 'text', inputMode: 'numeric', pattern: '[1-9][0-9]{3}', maxLength: 4, placeholder: 'z. B. 8000', value: p.zip ?? '' }); zip.oninput = () => { p.zip = /^[1-9]\d{3}$/.test(zip.value) ? +zip.value : null; };
+    const zip = el('input', { type: 'text', inputMode: 'numeric', pattern: '[1-9][0-9]{3}', maxLength: 4, placeholder: 'z. B. 8001', value: p.zip ?? '' }); zip.oninput = () => { p.zip = /^[1-9]\d{3}$/.test(zip.value) ? +zip.value : null; };
     const ok = el('input', { type: 'checkbox', required: true, checked: !!t.profile });
     const form = el('form', { className: 'ask' },
       group('Sport und Ziel',

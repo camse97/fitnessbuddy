@@ -41,6 +41,8 @@ class WeatherTest(unittest.TestCase):
         self.assertEqual(got["days"][0], {"d": "2026-12-30", "kind": "sonne", "text": "sonnig", "max": 5, "min": -2, "rain": 0.0, "rate": "gut"})
         self.assertEqual([x["rate"] for x in got["days"]], ["gut", "schlecht"])
         self.assertEqual(weather.forecast(8001, dt.date(2026, 12, 31))["place"], "Zürich")
+        self.assertEqual(weather.forecast(8000, dt.date(2026, 12, 31))["place"], "Zürich")
+        self.assertIsNone(weather.forecast(8002))
         self.assertIsNone(weather.forecast(9999))
         self.assertFalse(any("3000" in str(c.args[0]).split("lssw")[0] for c in self.get.call_args_list))  # der Ort verlässt den Ablauf nicht
 

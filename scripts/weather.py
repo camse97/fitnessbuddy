@@ -91,9 +91,11 @@ def forecast(zip_code, today=None):
     """Prognose für bis zu neun Tage oder None, wenn MeteoSchweiz die Postleitzahl nicht kennt."""
     with LOCK:
         places, run, values = tables()
-    point = next((p for p in range(zip_code * 100, zip_code * 100 + 100) if p in places and p in values), None)
-    if point is None:
+    # Sammelnummern wie 3000 oder 8000 fehlen bei MeteoSchweiz, dann gilt die nächste Nummer derselben Stadt.
+    known = [p for p in places if p in values and 0 <= p // 100 - zip_code <= 20 and (p // 100 == zip_code or zip_code % 100 == 0)]
+    if not known:
         return None
+    point = min(known)
     today, days = (today or dt.datetime.now(ZURICH).date()).isoformat(), []
     for d, v in sorted(values[point].items()):
         if d < today or len(v) < len(FIELDS):
@@ -105,6 +107,10 @@ def forecast(zip_code, today=None):
 
 if __name__ == "__main__":  # Probe: python scripts/weather.py 3000
     result = forecast(int(sys.argv[1]))
+    if not result:
+        places, run, values = tables()
+        near = [p for p in sorted(places) if abs(p // 100 - int(sys.argv[1])) < 60][:8]
+        sys.exit(f"Kein Ort. Lauf {run}, {len(places)} Orte, {len(values)} mit Werten, in der Nähe {near}, Beispiel {next(iter(values.items()), None)}")
     print(result["place"], result["run"])
     for x in result["days"]:
         print(x)
