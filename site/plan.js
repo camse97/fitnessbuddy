@@ -1,10 +1,9 @@
 // Ansicht „Plan“: Fragebogen, Wochenbericht und Trainingsplan. Alles Fremde landet nur als Text im DOM.
-import { OTHER, named } from './sports.js';
-import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels } from './stats.js';
+import { OTHER, named, kind } from './sports.js';
+import { iso, day, addDays, monday, range, reportWeek, fitness, forecasts, season, loadPerHour, lastYear, peakLevels, hoursFor } from './stats.js';
 
 const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const TIMES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
-const COLOR = { Erholung: 'var(--axis)', Locker: 'var(--s1)', Mittel: 'var(--s3)', Hart: 'var(--s2)', Kraft: 'var(--s4)' };
 const short = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
 const full = d => day(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
 const time = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
@@ -82,7 +81,7 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     p.minutes ??= Array(7).fill(0);
     const days = WEEKDAYS.map((name, i) => {
       const s = el('select', {}, ...[...new Set([...TIMES, p.minutes[i]])].sort((a, b) => a - b).map(m => el('option', { value: m, textContent: m ? time(m) : 'keine Zeit' })));
-      s.value = p.minutes[i]; s.onchange = () => { p.minutes[i] = +s.value; }; return field(name, s);
+      s.value = p.minutes[i]; s.onchange = () => { p.minutes[i] = +s.value; showPeak(); }; return field(name, s);
     });
     const born = el('input', { type: 'number', min: 1900, max: new Date().getFullYear(), inputMode: 'numeric', value: p.born ?? '' }); born.oninput = () => { p.born = born.value ? +born.value : null; };
     // Ambition: gewünschte Spitzenfitness, Zeit pro Woche und Stellenwert des Sports
@@ -99,8 +98,8 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       slide.value = p.peak ?? best; slide.classList.toggle('unset', p.peak == null); read.textContent = p.peak ?? 'offen';
       presets.forEach(b => b.setAttribute('aria-pressed', b.value === String(p.peak ?? '')));
       wish.vals = past.map(() => p.peak ?? null); history?.querySelector('svg.chart').draw();
-      const h = p.peak == null ? null : need(p.peak), tight = h && p.hours && h > p.hours * 1.1, part = Math.round((p.peak / best - 1) * 100);
-      told.textContent = p.peak == null ? 'Claude schlägt ein Niveau vor, das zu deiner Zeit und deinem Stand passt.' : `Das ist ${part > 0 ? `${part} % über deinem` : part < 0 ? `${-part} % unter deinem` : 'gleich viel wie dein'} Höchstwert.${h ? ` Um es zu halten, brauchst du bei deiner üblichen Intensität rund ${hoursText(h)} Stunden pro Woche${tight ? `. Das ist mehr als die ${hoursText(p.hours)} Stunden, die du investieren willst` : ''}.` : ''}`;
+      const h = p.peak == null ? null : need(p.peak), free = p.minutes.reduce((a, b) => a + b, 0) / 60, room = Math.min(p.hours ?? Infinity, free || Infinity), tight = h && h > room * 1.05, part = Math.round((p.peak / best - 1) * 100);
+      told.textContent = p.peak == null ? 'Claude schlägt ein Niveau vor, das zu deiner Zeit und deinem Stand passt.' : `Das ist ${part > 0 ? `${part} % über deinem` : part < 0 ? `${-part} % unter deinem` : 'gleich viel wie dein'} Höchstwert.${h ? ` Um es zu halten, brauchst du bei deiner üblichen Intensität rund ${hoursText(h)} Stunden pro Woche${tight ? `. ${room === free ? `Unter „Zeit für Training“ hast du aber nur ${hoursText(free)} Stunden frei` : `Du willst aber nur ${hoursText(p.hours)} Stunden investieren`}` : ''}.` : ''}`;
     }
     slide.oninput = () => { p.peak = +slide.value; showPeak(); };
     hours.oninput = () => { p.hours = hours.value ? +hours.value : null; showPeak(); };
@@ -179,7 +178,8 @@ export function planView({ data, el, render, send, chart, sportColors }) {
     const now = fitness(data.activities, today()).at(-1)?.fit ?? 0, { share, list } = forecasts(t, data.activities, now, today());
     if (!list.length) return el('section', { className: 'wide' }, el('h2', { textContent: 'Deine Prognose' }), el('p', { textContent: 'Trage unter „Angaben bearbeiten“ einen Wettkampf ein, dann steht hier, wie fit du dort voraussichtlich bist.' }));
     const percent = share == null ? null : Math.round(share * 100), known = list.filter(f => f.state);
-    const label = { gut: 'Auf Kurs', knapp: 'Knapp hinter dem Ziel', verfehlt: 'So erreichst du dein Ziel nicht' };
+    const label = { gut: 'Auf Kurs', knapp: 'Knapp hinter dem Ziel', verfehlt: 'So erreichst du dein Ziel nicht' }, perHour = loadPerHour(data.activities, today()), h = v => v.toLocaleString('de-DE', { maximumFractionDigits: 0 });
+    const planned = date => { const w = rowsOfSeason.filter(r => !r.done && r.w < date); return w.length ? w.reduce((s, r) => s + Object.values(r.sports).reduce((a, b) => a + b, 0), 0) / w.length : null; };
     const cards = list.map(f => {
       const head = [el('b', { textContent: f.race.what }), el('span', { textContent: `${until(f.race)}${f.days > 13 ? `, in ${Math.round(f.days / 7)} Wochen` : f.days > 1 ? `, in ${f.days} Tagen` : f.days === 1 ? ', morgen' : ''}` })];
       if (!f.state) return el('li', {}, ...head, el('p', { textContent: 'Die Prognose entsteht mit dem nächsten Plan.' }));
@@ -187,10 +187,12 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       bar.append(Object.assign(el('i', { className: 'on' }), { style: `width:${at(f.value)}` }), Object.assign(el('i', { className: 'nowmark' }), { style: `left:${at(f.now)}` }), Object.assign(el('i', { className: 'goalmark' }), { style: `left:${at(f.target)}` }));
       bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `Heute ${f.now}, Prognose ${f.value}, Ziel ${f.target}`);
       const value = (name, v, cls) => el('div', { className: cls }, el('span', { textContent: name }), el('strong', { textContent: v }));
-      return el('li', { className: f.state }, ...head, el('em', { textContent: label[f.state] }), el('div', { className: 'values' }, value('Heute', f.now, 'v-now'), value('Prognose', f.value, 'v-on'), value('Ziel', f.target, 'v-goal')), bar, el('p', { textContent: f.text }));
+      const need = f.state === 'gut' ? null : hoursFor(f.target, now, f.days, perHour), have = planned(f.race.date);
+      const gap = need && have && need > have * 1.05 ? `Für ${f.target} wären ab heute im Schnitt rund ${h(need)} Stunden Training pro Woche nötig. Geplant sind ${h(have)}.` : null;
+      return el('li', { className: f.state }, f.peak ? el('span', { className: 'peakflag', textContent: 'Höhepunkt der Saison' }) : null, ...head, el('em', { textContent: f.best < f.target * .85 && f.state === 'verfehlt' ? 'Mit diesem Plan noch nicht erreichbar' : label[f.state] }), el('div', { className: 'values' }, value('Heute', f.now, 'v-now'), value('Prognose', f.value, 'v-on'), value('Ziel', f.target, 'v-goal')), bar, gap ? el('p', {}, el('strong', { textContent: gap })) : null, el('p', { textContent: f.text }));
     });
     return el('section', { className: 'wide' }, el('h2', { textContent: 'Deine Prognose' }),
-      el('p', { textContent: !known.length ? 'Speichere deine Angaben einmal neu, dann berechnet Claude die Prognosen. Sonst kommen sie in der Nacht auf Montag.' : `${percent == null ? 'Sobald einige geplante Einheiten vorbei sind, zählt, wie viel du davon wirklich machst.' : `In den letzten 4 Wochen hast du ${percent} % des geplanten Trainings gemacht. Die Prognose zeigt deine Fitness am Wettkampf, wenn du so weitermachst.`} Ziel ist der Wert, wenn du den Plan ganz einhältst.${t.profile.peak ? ` Dein Wunsch für den Höhepunkt der Saison: ${t.profile.peak}.` : ''}` }),
+      el('p', { textContent: !known.length ? 'Speichere deine Angaben einmal neu, dann berechnet Claude die Prognosen. Sonst kommen sie in der Nacht auf Montag.' : `${percent == null ? 'Sobald einige geplante Einheiten vorbei sind, zählt, wie viel du davon wirklich machst.' : `In den letzten 4 Wochen hast du ${percent} % des geplanten Trainings gemacht. Damit rechnet auch die Prognose.`} Ziel ist der Wert, auf den der Plan hinarbeitet${list.some(f => f.peak) ? `, mit ${t.profile.peak} am Höhepunkt der Saison` : ''}. Die Prognose zeigt, was voraussichtlich möglich ist.` }),
       el('ul', { className: 'forecast' }, ...cards));
   }
 
@@ -235,9 +237,9 @@ export function planView({ data, el, render, send, chart, sportColors }) {
       for (const e of during(d, d)) list.append(el('p', { className: e.race ? 'mark race' : 'mark', textContent: e.what }));
       for (const s of planned) {
         const item = el('div', { className: 'session' }, el('strong', { textContent: s.title }), el('span', { textContent: `${s.sport}, ${time(s.minutes)}, ${s.intensity}` }), el('p', { textContent: s.details }));
-        item.style.borderColor = COLOR[s.intensity]; list.append(item);
+        item.style.borderColor = color(s.sport); list.append(item);
       }
-      for (const a of done) list.append(el('p', { className: 'done', textContent: `✓ ${a.name || 'Aktivität'}, ${time(Math.round((a.dur || 0) / 60))}` }));
+      for (const a of done) { const p = el('p', { className: 'done', textContent: `✓ ${a.name || 'Aktivität'}, ${time(Math.round((a.dur || 0) / 60))}` }); p.style.borderColor = color(kind(a)); list.append(p); }
       if (!planned.length && !done.length) list.append(el('p', { className: 'free', textContent: w ? 'Frei' : 'Nichts geplant' }));
       box.append(list); return box;
     });

@@ -1,7 +1,7 @@
 // Testkonto: sieht aus wie eine neue Person mit erfundenen Garmin-Werten. Alles bleibt in diesem Browser,
 // ohne Zugang zu GitHub oder Claude. Das Passwort liegt im Secret TEST_PASSWORD und öffnet nur eine leere Marke.
 import { demoData } from './demo.js';
-import { iso, day, addDays, monday, fitness } from './stats.js';
+import { iso, day, addDays, monday, fitness, loadPerHour } from './stats.js';
 
 const STATE = 'fitnessbudyTestStand';
 const box = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* privat */ } }, drop: k => { try { localStorage.removeItem(k); } catch { /* privat */ } } };
@@ -67,8 +67,11 @@ export function makePlan(state, now = new Date(), activities = demoData().activi
     phase('Saison', p.seasonStart > from ? p.seasonStart : from, p.seasonEnd, 'Form halten, vor wichtigen Terminen weniger Umfang.');
   } else phase('Aufbau', from, addDays(from, 180), 'Grundlage und Kraft, Schritt für Schritt mehr.');
   const fit = fitness(activities, today).at(-1)?.fit ?? 30;
-  const forecasts = (p.races || []).filter(r => r.date >= today).map(r => ({ key: `${r.what}|${r.date}`, fitness: Math.round(fit + ((p.peak ?? fit * 1.3) - fit) * Math.min(1, (day(r.date) - day(today)) / 864e5 / 150)), text: 'Beispielprognose. Bei echten Personen schreibt Claude hier, was an diesem Wettkampf realistisch ist.' }));
-  state.targets = Object.fromEntries(forecasts.map(f => [f.key, state.targets?.[f.key] ?? f.fitness]));
+  // Der letzte Wettkampf ist der Höhepunkt. Die Prognose folgt aus der freien Zeit und der üblichen Belastung je Stunde.
+  const ahead = (p.races || []).filter(r => r.date >= today).sort((a, b) => a.date < b.date ? -1 : 1), main = ahead.at(-1), goal = p.peak ?? Math.round(fit * 1.3), until = r => (day(r.date) - day(today)) / 864e5;
+  const steady = free.reduce((n, x) => n + x.m, 0) / 60 * .85 * (loadPerHour(activities, today) ?? 50) / 7;
+  const forecasts = ahead.map(r => ({ key: `${r.what}|${r.date}`, target: r === main ? goal : Math.min(goal - 1, Math.round(fit + (goal - fit) * until(r) / until(main))), fitness: Math.max(1, Math.round(steady + (fit - steady) * Math.exp(-until(r) / 42))), text: 'Beispielprognose. Bei echten Personen schreibt Claude hier, was an diesem Wettkampf realistisch ist.' }));
+  state.targets = Object.fromEntries(forecasts.map(f => [f.key, f.target])); state.peakRace = p.peak && main ? `${main.what}|${main.date}` : null;
   // Grober Ausblick bis Saisonende: drei Wochen aufbauen, eine entlasten.
   const end = season ? p.seasonEnd : (p.races || []).map(r => r.end || r.date).sort().at(-1) || addDays(today, 182), outlook = [];
   for (let w = addDays(first, 42), i = 0; w <= end && i < 54; w = addDays(w, 7), i++) {

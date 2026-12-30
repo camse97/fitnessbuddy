@@ -23,7 +23,7 @@ def answer(today=TODAY, minutes=60, races=2):
     weeks = [{"start": (first + dt.timedelta(weeks=i)).isoformat(), "focus": "x", "sessions": [
         {"date": (first + dt.timedelta(weeks=i, days=5)).isoformat(), "sport": "Rad", "title": "Lang", "minutes": minutes, "intensity": "Locker", "details": "x"}]} for i in range(plan.WEEKS)]
     return {"summary": "", "assessment": "", "changes": "", "phases": [], "tips": [], "weeks": weeks,
-            "forecasts": [{"nr": i, "fitness": 60, "text": "x"} for i in range(1, races + 1)],
+            "forecasts": [{"nr": i, "target": 70 - i, "fitness": 60, "text": "x"} for i in range(1, races + 1)],
             "outlook": [{"start": w, "sports": [{"sport": "Gravel", "minutes": 300}]} for w in plan.outlook_weeks(PROFILE, today)]}
 
 
@@ -87,14 +87,14 @@ class PlanTest(unittest.TestCase):
         plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer(races=0))
         self.assertEqual(json.loads(plan.question(fresh(), DATA, TODAY))["wettkaempfe_mit_prognose"][0], {"nr": 1, "was": "Ferien", "von": "2027-02-01", "bis": "2027-02-01"})
 
-    def test_first_target_stays_and_every_race_needs_a_forecast(self):
+    def test_goal_and_forecast_are_separate_and_every_race_needs_one(self):
         state = fresh()
         plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
         later = answer()
         later["forecasts"][0]["fitness"] = 45
         plan.make(state, DATA, TODAY, "k", ask=lambda *_: later)
-        self.assertEqual(state["targets"]["Ferien|2027-02-01"], 60)
-        self.assertEqual(state["plan"]["forecasts"][0], {"key": "Ferien|2027-02-01", "fitness": 45, "text": "x"})
+        self.assertEqual(state["targets"]["Ferien|2027-02-01"], 69)
+        self.assertEqual(state["plan"]["forecasts"][0], {"key": "Ferien|2027-02-01", "target": 69, "fitness": 45, "text": "x"})
         with self.assertRaises(plan.PlanError):
             plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer(races=1))
 
@@ -114,6 +114,30 @@ class PlanTest(unittest.TestCase):
         short["outlook"].pop()
         with self.assertRaises(plan.PlanError):
             plan.make(fresh(), DATA, TODAY, "k", ask=lambda *_: short)
+
+    def test_one_race_carries_the_wished_peak(self):
+        state = fresh()
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        for f in state["plan"]["forecasts"]:
+            del f["target"]
+        self.assertFalse(plan.due(state, TODAY))
+        state["profile"]["peak"] = 148
+        self.assertTrue(plan.due(state, TODAY))
+        with self.assertRaises(plan.PlanError):
+            plan.make(state, DATA, TODAY, "k", ask=lambda *_: answer())
+        good = answer()
+        good["forecasts"][-1]["target"] = 148
+        plan.make(state, DATA, TODAY, "k", ask=lambda *_: good)
+        self.assertFalse(plan.due(state, TODAY))
+        self.assertEqual(state["targets"][state["peakRace"]], 148)
+        after = dt.date.fromisoformat(state["peakRace"].split("|")[1]) + dt.timedelta(days=1)
+        self.assertIsNone(plan.peak_wanted(state, after))
+
+    def test_hours_needed_for_a_goal(self):
+        acts = [{"start": f"{TODAY - dt.timedelta(days=i)} 08:00:00", "dur": 3600, "load": 50} for i in range(100)]
+        state = {"profile": {"races": [{"what": "x", "date": (TODAY + dt.timedelta(days=200)).isoformat()}]}}
+        self.assertAlmostEqual(plan.weekly_hours(state, {"activities": acts}, TODAY, 50)[1], 7, delta=.1)
+        self.assertGreater(plan.weekly_hours(state, {"activities": acts}, TODAY, 100)[1], 14)
 
     def test_new_ambition_resets_targets(self):
         state = fresh()

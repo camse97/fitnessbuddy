@@ -168,8 +168,8 @@ export function forecasts(training, activities, now, today) {
     const key = `${race.what}|${race.date}`, plan = training.plan?.forecasts?.find(f => f.key === key);
     if (!plan) return { race };
     const days = Math.max(0, Math.round((day(race.date) - day(today)) / 864e5)), stays = now * Math.exp(-days / 42);
-    const value = Math.round(stays + (share ?? 1) * Math.max(0, plan.fitness - stays)), target = training.targets?.[key] ?? plan.fitness;
-    return { race, days, now: Math.round(now), value, target, text: plan.text, state: value >= target * .95 ? 'gut' : value >= target * .85 ? 'knapp' : 'verfehlt' };
+    const value = Math.round(stays + (share ?? 1) * Math.max(0, plan.fitness - stays)), target = plan.target ?? training.targets?.[key] ?? plan.fitness;
+    return { race, days, now: Math.round(now), value, target, best: plan.fitness, peak: key === training.peakRace, text: plan.text, state: value >= target * .95 ? 'gut' : value >= target * .85 ? 'knapp' : 'verfehlt' };
   });
   return { share, list };
 }
@@ -194,6 +194,12 @@ export function lastYear(activities, today) {
   const top = curve.reduce((a, b) => b.fit > a.fit ? b : a), from = addDays(top.d, -41);
   const hours = activities.reduce((t, a) => { const d = a.start.slice(0, 10); return d >= from && d <= top.d ? t + (a.dur || 0) / 3600 : t; }, 0) / 6;
   return { curve, now: Math.round(curve.at(-1).fit), best: Math.round(top.fit), at: top.d, hours };
+}
+
+// Stunden pro Woche, die ab heute im Schnitt nötig sind, um nach `days` Tagen `goal` zu erreichen.
+export function hoursFor(goal, now, days, perHour) {
+  const stays = Math.exp(-days / 42);
+  return perHour && days > 0 ? Math.max(0, (goal - now * stays) / (1 - stays) * 7 / perHour) : null;
 }
 
 // Wählbare Spitzenwerte: der Massstab ist der Höchstwert des letzten Jahres, nicht der heutige Stand.

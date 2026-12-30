@@ -6,6 +6,7 @@ Inhalten ausgegeben, sondern nur der betroffenen Person im Dashboard gezeigt.
 
 import datetime as dt
 import json
+import math
 
 MODEL = "claude-opus-5-6"
 WEEKS = 6  # die laufende und die nächsten fünf
@@ -129,6 +130,8 @@ def apply_update(state, update):
         state["profileAt"] = at
         if any(before.get(k) != state["profile"][k] for k in ("peak", "hours", "priority", "minutes")):
             state.pop("targets", None)  # andere Ambition, neue Ziele
+        if any(before.get(k) != state["profile"][k] for k in ("peak", "seasonStart", "seasonEnd")):
+            state.pop("peakRace", None)  # neue Saison oder neuer Wunsch: Höhepunkt neu setzen
     elif what == "prefs":
         state["prefs"] = clean_prefs(update["prefs"])
     else:
@@ -146,19 +149,46 @@ def due(state, today):
         return False
     if not plan or plan["profileAt"] != state["profileAt"] or plan["from"] < week:
         return True
+    if state["profile"].get("peak") and any("target" not in f for f in plan.get("forecasts", [])):
+        return True  # einmalig: ältere Pläne kennen den Höhepunkt der Saison noch nicht
     seen = plan.get("reportsAt", 0)
     return any(r["at"] > seen and r["week"] < week for r in state.get("reports", []))
+
+
+def key(race):
+    return f"{race['what']}|{race['date']}"
+
+
+def peak_wanted(state, today):
+    """Wunschwert, den ein kommender Wettkampf als Ziel tragen muss. None ohne Wunsch oder wenn der Höhepunkt vorbei ist."""
+    done = state.get("peakRace", "").rpartition("|")[2]
+    return None if done and done < today.isoformat() else state["profile"].get("peak")
+
+
+def weekly_hours(state, data, today, goal):
+    """Stunden pro Woche, die ab heute bis zu jedem Wettkampf rechnerisch nötig sind, um dort `goal` zu erreichen."""
+    recent = [a for a in data.get("activities", []) if a["start"][:10] >= (today - dt.timedelta(days=84)).isoformat()]
+    hours, now = sum(a.get("dur") or 0 for a in recent) / 3600, (summarize(data, today)["formkurve"] or {}).get("fitness_42_tage", 0)
+    if hours < 5 or not (per_hour := sum(map(load, recent)) / hours):
+        return {}
+    result = {}
+    for i, race in enumerate(races_ahead(state["profile"], today), 1):
+        stays = math.exp(-(dt.date.fromisoformat(race["date"]) - today).days / 42)
+        if stays < 1:
+            result[i] = max(0, round((goal - now * stays) / (1 - stays) * 7 / per_hour, 1))
+    return result
+
+
+def load(a):
+    if a.get("load") is not None:
+        return a["load"]
+    return sum(s / 60 * f for s, f in zip(a.get("z") or [], (0.5, 1, 1.8, 3, 4)))
 
 
 def summarize(data, today):
     """Garmin-Werte verdichtet. Namen von Einheiten bleiben weg, weil sie Orte enthalten können."""
     def since(days):
         return (today - dt.timedelta(days=days)).isoformat()
-
-    def load(a):
-        if a.get("load") is not None:
-            return a["load"]
-        return sum(s / 60 * f for s, f in zip(a.get("z") or [], (0.5, 1, 1.8, 3, 4)))
 
     def minutes(a):
         return round((a.get("dur") or 0) / 60)
@@ -224,13 +254,13 @@ Du bekommst als JSON ihre Angaben, ihre verdichteten Garmin-Werte, ihre Wochenbe
 So planst du:
 - Erstelle genau sechs Kalenderwochen ab der genannten ersten Woche: die laufende und die nächsten fünf. Die erste Woche ist verbindlich und genau beschrieben, die späteren dürfen knapper sein, weil der Plan jede Woche neu entsteht.
 - Bestimme die Phasen selbst aus Trainingsstart, Saisonstart, Saisonende und den Terminen: Von Trainingsstart bis Saisonstart baust du auf, von Saisonstart bis Saisonende hält die Person ihre Form, mit Höhepunkten bei den wichtigsten Wettkämpfen. Nach dem Saisonende folgen Erholung und neuer Aufbau. Ohne Saisondaten richtest du dich nach Ziel und Terminen. Ein Trainingsende gibt es nicht.
-- Die Ambition gibt die Richtung vor: gewünschte Spitzenfitness (Skala wie formkurve.fitness_42_tage), Stunden pro Woche, die die Person im Schnitt investieren will, und wie wichtig ihr der Sport ist. Plane die Spitze auf den wichtigsten Wettkampf der Saison und verteile die Zwischenziele selbst auf die übrigen. Strebe den Wunsch an, soweit er mit Zeit, Belastbarkeit und gesunder Steigerung erreichbar ist. Vergleiche ihn mit hoechste_fitness_letztes_jahr: Was schon einmal erreicht wurde, ist eher wieder erreichbar, braucht aber ähnlich viel Training und Zeit. Ist er es nicht, nenne in assessment den realistischen Wert und was für den Wunsch nötig wäre. Prognosen bleiben ehrlich und werden nicht an den Wunsch angeglichen. Ohne Angabe schlägst du selbst ein sinnvolles Niveau vor.
+- Die Ambition gibt die Richtung vor: gewünschte Spitzenfitness (Skala wie formkurve.fitness_42_tage), Stunden pro Woche, die die Person im Schnitt investieren will, und wie wichtig ihr der Sport ist. Plane die Spitze auf den wichtigsten Wettkampf der Saison und verteile die Zwischenziele selbst auf die übrigen. Richte den ganzen Weg darauf aus: Der Aufbau, der Umfang im Ausblick und das Tapering zielen auf diesen Höhepunkt, danach darf die Form nachlassen. Nutze dafür die verfügbare Zeit bis zu den gewünschten Stunden, sobald eine gesunde Steigerung dorthin geführt hat. Vergleiche ihn mit hoechste_fitness_letztes_jahr: Was schon einmal erreicht wurde, ist eher wieder erreichbar, braucht aber ähnlich viel Training und Zeit. Ist der Wunsch mit Zeit und gesunder Steigerung nicht erreichbar, bleibt er trotzdem das Ziel, aber du steigerst nicht riskanter. Nenne dann in assessment den realistischen Wert und was fehlt, gestützt auf noetige_stunden_pro_woche_fuer_wunsch. Prognosen bleiben ehrlich und werden nicht an den Wunsch angeglichen. Ohne Angabe schlägst du selbst ein sinnvolles Niveau vor.
 - Der Ausblick enthält für jede Woche in ausblick_wochen die geplanten Minuten je Sportart, passend zu Phasen, Entlastungswochen, Tapering, Terminen und Stunden pro Woche. Die Zeit im Wettkampf selbst zählt nicht mit. Verwende überall dieselben Namen für Sportarten, so genau wie bei Garmin: zum Beispiel Mountainbike, Enduro, Gravel, Rennrad, Joggen, Krafttraining, Wandern, Yoga.
 - Wettkämpfe sind Höhepunkte, auf die du hinarbeitest, bei mehrtägigen auf die Belastung aller Tage. Wichtige Termine wie Prüfungen, Ferien oder Abwesenheiten schränken das Training ein: Plane dort weniger oder nur, was die Person dort tun kann.
-- Gib für jeden Wettkampf in wettkaempfe_mit_prognose genau eine Prognose ab. Der Wert fitness ist die Fitness am ersten Wettkampftag auf derselben Skala wie formkurve.fitness_42_tage (exponentielles 42-Tage-Mittel der täglichen Trainingsbelastung), wenn die Person den ganzen Weg dorthin wie geplant trainiert. Rechne vom heutigen Wert aus mit realistischer Steigerung, den verfügbaren Minuten, Entlastung und Tapering. Der Text sagt, was dort dann realistisch ist. Nenne Zeiten oder Ränge nur, wenn die Daten sie hergeben.
+- Gib für jeden Wettkampf in wettkaempfe_mit_prognose genau eine Prognose ab. Der Wert target ist das Ziel: Steht hoehepunkt auf einer Zahl, bekommt genau der Wettkampf, an dem die Spitze liegen soll, diese Zahl als target und alle anderen eine kleinere, passend zu Aufbau davor und Abbau danach. Wähle dafür den wichtigsten Wettkampf mit genug Zeit für den Aufbau, bei gleichem Gewicht den späteren. Behalte bisherige_ziele bei, wenn sie noch passen. Ohne hoehepunkt setzt du anspruchsvolle, erreichbare Ziele. Der Wert fitness ist davon unabhängig die ehrliche Prognose: die Fitness am ersten Wettkampftag auf derselben Skala wie formkurve.fitness_42_tage (exponentielles 42-Tage-Mittel der täglichen Trainingsbelastung), wenn die Person den ganzen Weg dorthin wie geplant trainiert. Rechne vom heutigen Wert aus mit realistischer Steigerung, den verfügbaren Minuten, Entlastung und Tapering. Der Text sagt, was dort dann realistisch ist. Nenne Zeiten oder Ränge nur, wenn die Daten sie hergeben.
 - Nutze bewährte Trainingslehre der jeweiligen Sportart, etwa Periodisierung, Entlastungswochen, überwiegend lockere Ausdauer, spezifische Einheiten näher am Ziel und Tapering.
 - Gehe vom tatsächlichen Umfang der letzten Wochen aus, nicht vom Wunsch, und steigere schrittweise. Sind die Daten dünn, plane vorsichtig und sage es.
-- Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist, und plane mindestens einen Ruhetag pro Woche.
+- Die verfügbaren Minuten je Wochentag sind eine harte Obergrenze für die Summe aller Einheiten dieses Tages. Tage mit 0 Minuten bleiben frei. Fülle die Zeit nicht aus, nur weil sie da ist: Umfang braucht einen Grund, etwa den gewünschten Höhepunkt. Plane mindestens einen Ruhetag pro Woche.
 - Berücksichtige die bevorzugten Sportarten und ihre gewünschte Häufigkeit, soweit sie zum Ziel, zur Zeit und zur Erholung passen.
 - Weitere Sportarten und Verpflichtungen zählen zur Belastung. Plane regelmässige Termine der Person als Einheit ein.
 - Werte Wochenberichte und Erholung (HRV gegen den Normalbereich, Ruhepuls, Schlaf, Stress, Form) aus und passe Umfang und Intensität an. Vergleiche Geplantes mit Absolviertem. Verpasste Einheiten werden nicht nachgeholt.
@@ -277,12 +307,12 @@ SCHEMA = obj(
     outlook=many(
         obj(start=words("Montag, JJJJ-MM-TT"), sports=many(obj(sport=words("Sportart"), minutes={"type": "integer"}))), "Genau eine Zeile je Eintrag in ausblick_wochen"
     ),
-    forecasts=many(obj(nr={"type": "integer"}, fitness={"type": "integer"}, text=words("Ein bis zwei Sätze: was realistisch ist, wenn der Plan eingehalten wird")), "Eine Prognose je Eintrag in wettkaempfe_mit_prognose"),
+    forecasts=many(obj(nr={"type": "integer"}, target={"type": "integer"}, fitness={"type": "integer"}, text=words("Ein bis zwei Sätze: was realistisch ist, wenn der Plan eingehalten wird, und was allenfalls bis zum Ziel fehlt")), "Eine Prognose je Eintrag in wettkaempfe_mit_prognose"),
     tips=many(obj(topic=words("Thema"), text=words("Ein bis drei Sätze")), "Drei bis sechs Empfehlungen, die für dieses Ziel am meisten bringen"),
 )
 
 
-def check(answer, profile, today):
+def check(answer, profile, today, goal=None):
     first = monday(today)
     starts = [(first + dt.timedelta(weeks=i)).isoformat() for i in range(WEEKS)]
     if [w["start"] for w in answer["weeks"]] != starts:
@@ -315,7 +345,10 @@ def check(answer, profile, today):
     wanted = list(range(1, len(races_ahead(profile, today)) + 1))
     if sorted(f["nr"] for f in answer["forecasts"]) != wanted:
         raise Invalid(f"Es braucht genau eine Prognose für diese Nummern: {wanted}.")
-    if any(not 1 <= f["fitness"] <= 400 for f in answer["forecasts"]):
+    targets = [f["target"] for f in answer["forecasts"]]
+    if goal and targets and (max(targets) != goal or targets.count(goal) != 1):
+        raise Invalid(f"Genau ein Wettkampf braucht target {goal}, alle anderen einen kleineren Wert.")
+    if any(not 1 <= f[k] <= 400 for f in answer["forecasts"] for k in ("fitness", "target")):
         raise Invalid("Die Fitness in den Prognosen muss zwischen 1 und 400 liegen.")
 
 
@@ -324,7 +357,7 @@ def span(event):
 
 
 def question(state, data, today):
-    profile, old = state["profile"], state.get("plan")
+    profile, old, goal = state["profile"], state.get("plan"), peak_wanted(state, today)
     seen = sorted(sessions_until(state, today), key=lambda s: s["date"])
     names = {"sport": "sportart", "goal": "ziel", "level": "erfahrung_und_stand", "health": "beschwerden", "gear": "ausruestung_und_orte",
              "likes": "vorlieben", "general": "allgemein", "start": "trainingsstart", "seasonStart": "saisonstart", "seasonEnd": "saisonende",
@@ -338,6 +371,9 @@ def question(state, data, today):
         "wettkaempfe_mit_prognose": [{"nr": i} | span(r) for i, r in enumerate(races_ahead(profile, today), 1)],
         "wichtige_termine": [span(r) for r in profile.get("dates") or [] if r.get("end", r["date"]) >= today.isoformat()],
         "ambition": {name: profile[key] for key, name in AMBITION.items() if profile.get(key)},
+        "hoehepunkt": goal,
+        "noetige_stunden_pro_woche_fuer_wunsch": [{"nr": i, "stunden": h} for i, h in weekly_hours(state, data, today, goal).items()] if goal else None,
+        "bisherige_ziele": state.get("targets") or None,
         "ausblick_wochen": outlook_weeks(profile, today),
         "verfuegbare_minuten": dict(zip(WEEKDAYS, profile["minutes"])),
         "bevorzugte_sportarten": [
@@ -411,17 +447,17 @@ def make(state, data, today, api_key, ask=ask_claude):
         state["calls"] = {"d": today.isoformat(), "n": used + 1}
         try:
             answer = ask(api_key, content + note)
-            check(answer, profile, today)
+            check(answer, profile, today, peak_wanted(state, today))
             break
         except (Invalid, ValueError, KeyError, IndexError, TypeError) as exc:
             note = "\n\nEin erster Entwurf war ungültig. " + (str(exc) if isinstance(exc, Invalid) else "Halte dich genau an das Format.")
     else:
         raise PlanError("Claudes Plan passte nicht zu deinen Angaben. Der nächste Lauf versucht es erneut.")
-    # Das erste Ziel je Wettkampf bleibt stehen, damit sichtbar wird, wenn die Prognose später davon abweicht.
-    ahead, before = races_ahead(profile, today), state.get("targets", {})
-    keys = {i: f"{r['what']}|{r['date']}" for i, r in enumerate(ahead, 1)}
-    answer["forecasts"] = [{"key": keys[f["nr"]], "fitness": f["fitness"], "text": f["text"]} for f in answer["forecasts"]]
-    state["targets"] = {f["key"]: before.get(f["key"], f["fitness"]) for f in answer["forecasts"]}
+    keys = {i: key(r) for i, r in enumerate(races_ahead(profile, today), 1)}
+    if peak_wanted(state, today) and answer["forecasts"]:
+        state["peakRace"] = keys[max(answer["forecasts"], key=lambda f: f["target"])["nr"]]
+    answer["forecasts"] = [{"key": keys[f["nr"]], "target": f["target"], "fitness": f["fitness"], "text": f["text"]} for f in answer["forecasts"]]
+    state["targets"] = {f["key"]: f["target"] for f in answer["forecasts"]}
     past = sessions_until(state, today)
     week = monday(today).isoformat()
     answer["weeks"][0]["sessions"] = [s for s in past if s["date"] >= week] + answer["weeks"][0]["sessions"]
